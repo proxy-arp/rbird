@@ -379,6 +379,19 @@ pub struct Attrs {
     pub cluster_list: Vec<u32>,
     pub otc: Option<u32>,
     pub unknown: Vec<RawAttr>,
+    /// Protocol attributes of IGP routes (RIP, OSPF, Babel): (id, value), sorted by id
+    pub igp: Vec<(u8, u32)>,
+}
+
+/// Ids for `Attrs::igp`.
+pub mod igp {
+    pub const RIP_METRIC: u8 = 1;
+    pub const RIP_TAG: u8 = 2;
+    pub const OSPF_METRIC1: u8 = 3;
+    pub const OSPF_METRIC2: u8 = 4;
+    pub const OSPF_TAG: u8 = 5;
+    pub const OSPF_ROUTER_ID: u8 = 6;
+    pub const BABEL_METRIC: u8 = 7;
 }
 
 impl Default for Attrs {
@@ -399,11 +412,22 @@ impl Default for Attrs {
             cluster_list: Vec::new(),
             otc: None,
             unknown: Vec::new(),
+            igp: Vec::new(),
         }
     }
 }
 
 impl Attrs {
+    pub fn igp_get(&self, id: u8) -> Option<u32> {
+        self.igp.iter().find(|(i, _)| *i == id).map(|x| x.1)
+    }
+    pub fn igp_set(&mut self, id: u8, v: Option<u32>) {
+        self.igp.retain(|(i, _)| *i != id);
+        if let Some(v) = v {
+            self.igp.push((id, v));
+            self.igp.sort_unstable();
+        }
+    }
     pub fn has_community(&self, c: u32) -> bool {
         self.communities.contains(&c)
     }

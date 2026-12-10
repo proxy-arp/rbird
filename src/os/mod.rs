@@ -7,6 +7,7 @@ pub mod linux;
 pub mod netlink;
 
 pub mod kroute;
+pub mod sock;
 
 use std::io;
 use std::net::IpAddr;

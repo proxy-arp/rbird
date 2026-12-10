@@ -25,6 +25,12 @@ pub enum Source {
     Kernel,
     Pipe,
     Aggregated,
+    Rip,
+    Ospf,
+    OspfIa,
+    OspfExt1,
+    OspfExt2,
+    Babel,
 }
 
 impl Source {
@@ -36,6 +42,12 @@ impl Source {
             Source::Kernel => "RTS_INHERIT",
             Source::Pipe => "RTS_PIPE",
             Source::Aggregated => "RTS_AGGREGATED",
+            Source::Rip => "RTS_RIP",
+            Source::Ospf => "RTS_OSPF",
+            Source::OspfIa => "RTS_OSPF_IA",
+            Source::OspfExt1 => "RTS_OSPF_EXT1",
+            Source::OspfExt2 => "RTS_OSPF_EXT2",
+            Source::Babel => "RTS_BABEL",
         }
     }
 }

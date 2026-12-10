@@ -23,5 +23,7 @@ jobs:
       - run: bash test/bfd_e2e.sh
       - run: bash test/mrt_e2e.sh
       - run: bash test/gr_e2e.sh
+      - run: sudo apt-get install -y -q bird2 && bird --version
+      - run: sudo bash test/igp/rip.sh
       - if: always()
-        run: sudo tail -n 60 /tmp/rbird-it/*.log || true
+        run: sudo tail -n 60 /tmp/rbird-it/*.log /tmp/rbird-igp/*.log || true

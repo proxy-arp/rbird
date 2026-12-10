@@ -22,7 +22,7 @@ fn iface_line(i: &Iface) -> String {
 }
 
 /// BIRD-style interface pattern list: "eth*", "-lo", "*"; empty list = all.
-fn iface_match(pats: &[String], name: &str) -> bool {
+pub fn iface_match(pats: &[String], name: &str) -> bool {
     if pats.is_empty() {
         return true;
     }

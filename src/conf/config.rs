@@ -310,6 +310,61 @@ pub enum ProtoKind {
     Rpki(Box<RpkiConf>),
     Bfd(Box<BfdConf>),
     Mrt(Box<MrtConf>),
+    Rip(Box<RipConf>),
+}
+
+/// `protocol rip [ng]`
+#[derive(Clone, Debug, PartialEq)]
+pub struct RipConf {
+    pub ng: bool,
+    pub infinity: u8,
+    pub ifaces: Vec<RipIfConf>,
+}
+
+impl Default for RipConf {
+    fn default() -> Self {
+        RipConf { ng: false, infinity: 16, ifaces: vec![] }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RipIfConf {
+    /// BIRD interface patterns ("eth*", "-lo")
+    pub patterns: Vec<String>,
+    pub metric: u8,
+    pub broadcast: bool,
+    pub passive: bool,
+    pub version: u8,
+    pub version_only: bool,
+    pub split_horizon: bool,
+    pub poison_reverse: bool,
+    pub check_zero: bool,
+    pub update_time: u32,
+    pub timeout_time: u32,
+    pub garbage_time: u32,
+    pub port: Option<u16>,
+    pub auth: crate::rip::packet::Auth,
+}
+
+impl Default for RipIfConf {
+    fn default() -> Self {
+        RipIfConf {
+            patterns: vec![],
+            metric: 1,
+            broadcast: false,
+            passive: false,
+            version: 2,
+            version_only: false,
+            split_horizon: true,
+            poison_reverse: true,
+            check_zero: true,
+            update_time: 30,
+            timeout_time: 180,
+            garbage_time: 120,
+            port: None,
+            auth: Default::default(),
+        }
+    }
 }
 
 /// `protocol mrt`: periodic TABLE_DUMP_V2 dumps.
@@ -381,6 +436,7 @@ impl ProtoKind {
             ProtoKind::Rpki(_) => "RPKI",
             ProtoKind::Bfd(_) => "BFD",
             ProtoKind::Mrt(_) => "MRT",
+            ProtoKind::Rip(_) => "RIP",
         }
     }
 }

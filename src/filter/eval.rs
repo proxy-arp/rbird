@@ -367,6 +367,8 @@ impl<'a> Env<'a> {
             AttrId::BgpExtCommunity => Value::EcList(at.ext_communities.clone()),
             AttrId::BgpLargeCommunity => Value::LcList(at.large_communities.clone()),
             AttrId::BgpOtc => opt_int(at.otc),
+            AttrId::Igp(crate::attrs::igp::OSPF_ROUTER_ID) => at.igp_get(crate::attrs::igp::OSPF_ROUTER_ID).map(Value::Quad).unwrap_or(Value::Void),
+            AttrId::Igp(i) => opt_int(at.igp_get(i)),
         }
     }
 
@@ -402,6 +404,9 @@ impl<'a> Env<'a> {
             (AttrId::BgpExtCommunity, Value::EcList(l)) => self.attrs_mut().ext_communities = l,
             (AttrId::BgpLargeCommunity, Value::LcList(l)) => self.attrs_mut().large_communities = l,
             (AttrId::BgpOtc, v) => self.attrs_mut().otc = Some(u32v(&v)?),
+            (AttrId::Igp(i), Value::Quad(q)) => self.attrs_mut().igp_set(i, Some(q)),
+            (AttrId::Igp(i), Value::Ip(IpAddr::V4(q))) => self.attrs_mut().igp_set(i, Some(q.into())),
+            (AttrId::Igp(i), v) => self.attrs_mut().igp_set(i, Some(u32v(&v)?)),
             (_, v) => return bad(&v),
         }
         Ok(())
@@ -421,6 +426,7 @@ impl<'a> Env<'a> {
             AttrId::BgpLargeCommunity => at.large_communities.clear(),
             AttrId::BgpOtc => at.otc = None,
             AttrId::IgpMetric => self.route.igp_metric = None,
+            AttrId::Igp(i) => self.attrs_mut().igp_set(i, None),
             _ => {}
         }
     }

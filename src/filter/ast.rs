@@ -29,7 +29,10 @@ pub enum AttrId {
     BgpExtCommunity,
     BgpLargeCommunity,
     BgpOtc,
+    Igp(u8),
 }
+
+use crate::attrs::igp;
 
 impl AttrId {
     pub fn from_name(s: &str) -> Option<AttrId> {
@@ -59,6 +62,13 @@ impl AttrId {
             "bgp_ext_community" => BgpExtCommunity,
             "bgp_large_community" => BgpLargeCommunity,
             "bgp_otc" => BgpOtc,
+            "rip_metric" => Igp(igp::RIP_METRIC),
+            "rip_tag" => Igp(igp::RIP_TAG),
+            "ospf_metric1" => Igp(igp::OSPF_METRIC1),
+            "ospf_metric2" => Igp(igp::OSPF_METRIC2),
+            "ospf_tag" => Igp(igp::OSPF_TAG),
+            "ospf_router_id" => Igp(igp::OSPF_ROUTER_ID),
+            "babel_metric" => Igp(igp::BABEL_METRIC),
             _ => return None,
         })
     }
@@ -89,6 +99,13 @@ impl AttrId {
             BgpExtCommunity => "bgp_ext_community",
             BgpLargeCommunity => "bgp_large_community",
             BgpOtc => "bgp_otc",
+            Igp(igp::RIP_METRIC) => "rip_metric",
+            Igp(igp::RIP_TAG) => "rip_tag",
+            Igp(igp::OSPF_METRIC1) => "ospf_metric1",
+            Igp(igp::OSPF_METRIC2) => "ospf_metric2",
+            Igp(igp::OSPF_TAG) => "ospf_tag",
+            Igp(igp::OSPF_ROUTER_ID) => "ospf_router_id",
+            Igp(_) => "babel_metric",
         }
     }
 }

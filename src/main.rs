@@ -5,6 +5,7 @@ mod auth;
 mod bfd;
 mod mrt;
 mod gr;
+mod rip;
 mod bgp;
 mod cli;
 mod conf;

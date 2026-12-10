@@ -137,6 +137,19 @@ fn dest_str(r: &Route) -> &'static str {
     }
 }
 
+/// Protocol metric shown as "(pref/metric)" like BIRD.
+fn igp_metric_of(r: &Route) -> Option<u32> {
+    use crate::attrs::igp::*;
+    let a = &r.attrs;
+    match r.source {
+        crate::rib::Source::Rip => a.igp_get(RIP_METRIC),
+        crate::rib::Source::Babel => a.igp_get(BABEL_METRIC),
+        crate::rib::Source::OspfExt2 => a.igp_get(OSPF_METRIC2),
+        crate::rib::Source::Ospf | crate::rib::Source::OspfIa | crate::rib::Source::OspfExt1 => a.igp_get(OSPF_METRIC1),
+        _ => None,
+    }
+}
+
 pub fn fmt_route(r: &Route, best: bool, all: bool, out: &mut Vec<String>, first: bool) {
     let net = if first { r.net.to_string() } else { String::new() };
     let mut extra = String::new();
@@ -157,7 +170,10 @@ pub fn fmt_route(r: &Route, best: bool, all: bool, out: &mut Vec<String>, first:
         fmt_since(r.since),
         r.from.filter(|f| Some(*f) != r.gw).map(|f| format!(" from {f}")).unwrap_or_default(),
         if best { "* " } else { "" },
-        r.preference,
+        match igp_metric_of(r) {
+            Some(m) => format!("{}/{m}", r.preference),
+            None => r.preference.to_string(),
+        },
         extra
     ));
     if r.dest == Dest::Unicast {
@@ -174,6 +190,18 @@ pub fn fmt_route(r: &Route, best: bool, all: bool, out: &mut Vec<String>, first:
     out.push(format!("\tType: {} univ", r.source.name().trim_start_matches("RTS_")));
     if let Some(m) = r.igp_metric {
         out.push(format!("\tigp_metric: {m}"));
+    }
+    for (id, v) in &r.attrs.igp {
+        use crate::attrs::igp::*;
+        out.push(match *id {
+            RIP_METRIC => format!("\trip_metric: {v}"),
+            RIP_TAG => format!("\trip_tag: {v:04x}"),
+            OSPF_METRIC1 => format!("\tospf_metric1: {v}"),
+            OSPF_METRIC2 => format!("\tospf_metric2: {v}"),
+            OSPF_TAG => format!("\tospf_tag: 0x{v:08x}"),
+            OSPF_ROUTER_ID => format!("\tospf_router_id: {}", fmt_quad(*v)),
+            _ => format!("\tbabel_metric: {v}"),
+        });
     }
     if r.bgp.is_none() && r.attrs.as_path.segs.is_empty() && r.attrs.communities.is_empty() {
         return;

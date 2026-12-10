@@ -155,6 +155,12 @@ pub fn enum_name(k: EnumKind, v: u32) -> String {
         (EnumKind::Source, 3) => "RTS_INHERIT",
         (EnumKind::Source, 4) => "RTS_PIPE",
         (EnumKind::Source, 5) => "RTS_AGGREGATED",
+        (EnumKind::Source, 6) => "RTS_RIP",
+        (EnumKind::Source, 7) => "RTS_OSPF",
+        (EnumKind::Source, 8) => "RTS_OSPF_IA",
+        (EnumKind::Source, 9) => "RTS_OSPF_EXT1",
+        (EnumKind::Source, 10) => "RTS_OSPF_EXT2",
+        (EnumKind::Source, 11) => "RTS_BABEL",
         (EnumKind::Dest, 0) => "RTD_UNICAST",
         (EnumKind::Dest, 1) => "RTD_BLACKHOLE",
         (EnumKind::Dest, 2) => "RTD_UNREACHABLE",
@@ -173,7 +179,7 @@ pub fn enum_name(k: EnumKind, v: u32) -> String {
 pub fn enum_const(name: &str) -> Option<Value> {
     use EnumKind::*;
     for k in [Scope, Source, Dest, Origin, NetType, Roa] {
-        for v in 0..6 {
+        for v in 0..16 {
             if enum_name(k, v) == name {
                 return Some(Value::Enum(k, v));
             }

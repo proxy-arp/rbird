@@ -16,6 +16,19 @@ impl Parser {
             }
             _ => None,
         };
+        // `protocol rip ng [name]`
+        let rip_ng = typ == "rip" && name.as_deref() == Some("ng");
+        let name = if rip_ng {
+            match self.peek().clone() {
+                Tok::Ident(n) if n != "from" => {
+                    self.next();
+                    Some(n)
+                }
+                _ => None,
+            }
+        } else {
+            name
+        };
         let base = if self.eat_kw("from") {
             let t = self.ident()?;
             Some(self.cfg.templates.get(&t).cloned().ok_or_else(|| format!("unknown template '{t}'"))?)
@@ -32,7 +45,8 @@ impl Parser {
             "rpki" => ProtoKind::Rpki(Box::default()),
             "bfd" => ProtoKind::Bfd(Box::default()),
             "mrt" => ProtoKind::Mrt(Box::default()),
-            "ospf" | "rip" | "babel" | "radv" | "perf" | "l3vpn" | "aggregator" => {
+            "rip" => ProtoKind::Rip(Box::new(RipConf { ng: rip_ng, ..Default::default() })),
+            "ospf" | "babel" | "radv" | "perf" | "l3vpn" | "aggregator" => {
                 log::warn!("protocol {typ} is not supported, ignored");
                 return self.skip_block();
             }
@@ -150,6 +164,12 @@ impl Parser {
             _ => {}
         }
         match &mut pc.kind {
+            ProtoKind::Rip(r) => {
+                let mut r2 = (**r).clone();
+                let res = self.rip_option(&mut r2);
+                **r = r2;
+                res
+            }
             ProtoKind::Mrt(m) => {
                 let mut m2 = (**m).clone();
                 let res = self.mrt_option(&mut m2);
