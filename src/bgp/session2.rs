@@ -130,14 +130,28 @@ pub(super) async fn established(
     let mut ka_timer = tokio::time::interval(ka);
     ka_timer.tick().await;
     let mut synced = false;
+    let mut up = false;
+    // Our own graceful restart: channels the peer will not send End-of-RIB for are ready now
+    {
+        let name = s.env.conf.name.clone();
+        for ch in chans {
+            if n.peer_gr.is_none() || !n.afs.contains(&ch.conf.afi) {
+                crate::gr::ready(&name, Some(ch.conf.afi));
+            }
+        }
+    }
     let result: End = 'main: loop {
-        if confirmed && !synced {
-            synced = true;
+        if confirmed && !up {
+            up = true;
             s.env.set_state(State::Up, "Established");
             if let Some(t) = &tap {
                 t.state(crate::mrt::bgp4mp::ESTABLISHED);
             }
             s.env.status.lock().unwrap().details = details(c, &n, peer, local);
+        }
+        // RFC 4724 4.1: while we are restarting, defer the initial export until recovery ends
+        if confirmed && !synced && !crate::gr::recovering() {
+            synced = true;
             for ch in &active {
                 let (msgs, h) = ex.full(&mut adj, ch);
                 if let Err(e) = s.send_raw(msgs).await {
@@ -151,6 +165,7 @@ pub(super) async fn established(
             }
         }
         tokio::select! {
+            _ = crate::gr::done(), if confirmed && !synced => {}
             m = rx.recv() => {
                 let f = match m {
                     Some(Rx::Frame(f)) => f,
@@ -170,6 +185,7 @@ pub(super) async fn established(
                         let (h, eor) = imp.update(u, &mut stale);
                         if let Some(afi) = eor {
                             log::debug!("{}: End-of-RIB received for {afi:?}", s.env.conf.name);
+                            crate::gr::ready(&s.env.conf.name.clone(), Some(afi));
                             let old: Vec<(Afi, Nlri)> = stale.iter().filter(|x| x.0 == afi).cloned().collect();
                             for (a, nl) in old {
                                 stale.remove(&(a, nl));
@@ -284,7 +300,13 @@ pub(super) async fn established(
                         Cmd::Restart => ProtoError::new(6, 4, ""),
                         _ => ProtoError::new(6, 9, "").with_data(vec![6, 2]),
                     };
-                    s.notify(&e).await;
+                    if cmd == Cmd::Shutdown && crate::gr::stopping() {
+                        // our graceful restart: close without NOTIFICATION so the peer keeps our routes
+                        use tokio::io::AsyncWriteExt;
+                        let _ = s.w.shutdown().await;
+                    } else {
+                        s.notify(&e).await;
+                    }
                     break End::Cmd(cmd);
                 }
             }

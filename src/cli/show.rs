@@ -16,6 +16,9 @@ pub fn status(d: &Daemon) -> Reply {
     r.push(1011, format!("Current server time is {}", fmt_time(std::time::SystemTime::now())));
     r.push(1011, format!("Last reboot on {}", fmt_time(d.started)));
     r.push(1011, format!("Last reconfiguration on {}", fmt_time(d.reconfigured)));
+    for l in crate::gr::status().unwrap_or_default() {
+        r.push(1011, l);
+    }
     r.end(13, if d.shutting_down { "Shutdown in progress" } else { "Daemon is up and running" })
 }
 

@@ -80,8 +80,13 @@ pub async fn run(mut env: ProtoEnv) {
         env.set_state(State::Up, "");
         let mut scan = tokio::time::interval(Duration::from_secs(scan_time.max(1) as u64));
         let mut learned: HashMap<Prefix, KRoute> = HashMap::new();
+        let mut recover_pending = crate::gr::recovering();
         let stop = loop {
             tokio::select! {
+                _ = crate::gr::done(), if recover_pending => {
+                    recover_pending = false;
+                    scan.reset_immediately();
+                }
                 c = rx.recv() => {
                     let Some(c) = c else { break Cmd::Restart };
                     if c.net.addr.is_ipv6() != v6 { continue; }
@@ -113,12 +118,17 @@ pub async fn run(mut env: ProtoEnv) {
                 }
                 _ = scan.tick(), if kroute::SUPPORTED => {
                     let snapshot = fib.clone();
+                    // during our graceful restart recovery, keep routes left by the previous run
+                    let recovering = crate::gr::recovering();
+                    if recovering {
+                        recover_pending = true;
+                    }
                     let res = blocking(move || -> std::io::Result<(Vec<KRoute>, u64)> {
                         let cur = kroute::dump(v6, table)?;
                         let mut fixed = 0;
                         // remove our stale routes, reinstall missing / changed ones
                         for (k, ours) in &cur {
-                            if *ours && snapshot.get(&k.net).is_none_or(|w| w.gw != k.gw || w.dest != k.dest) {
+                            if *ours && !recovering && snapshot.get(&k.net).is_none_or(|w| w.gw != k.gw || w.dest != k.dest) {
                                 let _ = kroute::delete(k);
                                 fixed += 1;
                             }
@@ -150,7 +160,7 @@ pub async fn run(mut env: ProtoEnv) {
                 }
             }
         };
-        if kroute::SUPPORTED && !persist {
+        if kroute::SUPPORTED && !persist && !crate::gr::stopping() {
             let all: Vec<KRoute> = fib.into_values().collect();
             blocking(move || all.iter().for_each(|k| drop(kroute::delete(k)))).await;
         }

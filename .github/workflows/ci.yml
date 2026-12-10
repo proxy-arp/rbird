@@ -22,5 +22,6 @@ jobs:
       - run: bash test/rpki_e2e.sh
       - run: bash test/bfd_e2e.sh
       - run: bash test/mrt_e2e.sh
+      - run: bash test/gr_e2e.sh
       - if: always()
         run: sudo tail -n 60 /tmp/rbird-it/*.log || true

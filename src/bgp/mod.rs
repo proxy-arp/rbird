@@ -95,8 +95,14 @@ pub async fn run(mut env: ProtoEnv) {
     let mut err_wait = c.error_wait_time.0;
     let mut last_err: Option<Instant> = None;
     let mut gr = session::GrState::default();
+    if enabled && c.graceful_restart != crate::conf::GrMode::Off {
+        for ch in &env.conf.channels {
+            crate::gr::wait_for(&env.conf.name, ch.afi);
+        }
+    }
     loop {
         if !enabled {
+            crate::gr::ready(&env.conf.name, None);
             env.set_state(State::Down, "");
             env.close_channels();
             gr = session::GrState::default();
@@ -180,6 +186,10 @@ pub async fn run(mut env: ProtoEnv) {
                 }
                 if c.disable_after_error || (notif_rcvd && c.disable_after_cease && msg.contains("Cease")) {
                     enabled = false;
+                    continue;
+                }
+                // Neighbor is restarting gracefully: be ready for its reconnect right away
+                if gr.active() {
                     continue;
                 }
                 // Error wait time with exponential backoff, reset after error_forget_time

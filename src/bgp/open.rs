@@ -77,7 +77,7 @@ pub fn build_open(c: &BgpConf, chans: &[Arc<Channel>], router_id: u32, hostname:
                 chans
                     .iter()
                     .filter(|ch| ch.conf.graceful_restart != Some(false))
-                    .map(|ch| GrAf { afi: ch.conf.afi.code(), safi: SAFI_UNICAST, forwarding: false })
+                    .map(|ch| GrAf { afi: ch.conf.afi.code(), safi: SAFI_UNICAST, forwarding: restarting })
                     .collect()
             } else {
                 vec![]

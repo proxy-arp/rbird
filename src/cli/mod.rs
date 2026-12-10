@@ -265,6 +265,19 @@ pub async fn handle(d: &Shared, line: &str) -> Reply {
         let dm = d.lock().await;
         return show::eval(&dm, line.split_once(' ').map(|x| x.1).unwrap_or(""));
     }
+    if is(a(0), "graceful") {
+        if !is(a(1), "restart") {
+            return Reply::err(9001, "syntax error, unexpected graceful argument");
+        }
+        crate::gr::set_stopping();
+        let mut dm = d.lock().await;
+        dm.shutdown().await;
+        tokio::spawn(async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            std::process::exit(0);
+        });
+        return Reply::done(25, "Graceful restart requested").quit();
+    }
     if is(a(0), "down") {
         let mut dm = d.lock().await;
         dm.shutdown().await;

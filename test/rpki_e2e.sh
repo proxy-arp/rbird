@@ -4,7 +4,7 @@ set -u
 cd "$(dirname "$0")/.."
 R=./target/release/rbird
 D=$(mktemp -d)
-fail() { echo "FAIL: $*"; exit 1; }
+fail() { echo "FAIL: $*"; for f in $D/*.log; do echo "== $f"; tail -n 40 $f; done; exit 1; }
 printf '203.0.113.0/24 24 65001\n198.51.100.0/24 24 65099\n' > $D/roas.txt
 python3 -u test/rtr_server.py 11323 $D/roas.txt > $D/rtr.log 2>&1 & P0=$!
 sleep 1

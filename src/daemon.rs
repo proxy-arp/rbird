@@ -254,7 +254,11 @@ impl Daemon {
 
     pub async fn shutdown(&mut self) {
         self.shutting_down = true;
-        for h in std::mem::take(&mut self.protos) {
+        // BGP first: peers get one session close instead of a withdrawal flood, and in a
+        // graceful restart no withdrawals at all (BIRD behaves the same)
+        let (bgp, rest): (Vec<Handle>, Vec<Handle>) =
+            std::mem::take(&mut self.protos).into_iter().partition(|h| matches!(h.conf.kind, crate::conf::ProtoKind::Bgp(_)));
+        for h in bgp.into_iter().chain(rest) {
             stop(h).await;
         }
         log::info!("Shutdown completed");

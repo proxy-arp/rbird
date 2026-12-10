@@ -134,7 +134,7 @@ pub async fn run(
         env.open_channels(100)
     };
     let mut s = S { w, ctx: Ctx::default(), env };
-    let ours = build_open(c, &chans, router_id, &s.env.ctx.hostname, false);
+    let ours = build_open(c, &chans, router_id, &s.env.ctx.hostname, crate::gr::recovering());
     let end = async {
         s.send(&Message::Open(ours.clone())).await.map_err(|e| err_end(e, false, true))?;
         s.env.set_info("OpenSent");

@@ -4,6 +4,7 @@ mod attrs;
 mod auth;
 mod bfd;
 mod mrt;
+mod gr;
 mod bgp;
 mod cli;
 mod conf;
@@ -25,13 +26,14 @@ use os::DEFAULT_CTL;
 
 fn usage() -> ! {
     eprintln!(
-        "Usage: rbird [-c <config-file>] [-s <control-socket>] [-d] [-D <debug-file>] [-p] [-f]\n\
+        "Usage: rbird [-c <config-file>] [-s <control-socket>] [-d] [-D <debug-file>] [-p] [-R] [-f]\n\
          \x20      rbird birdc [-s <control-socket>] [command...]\n\n\
          \x20 -c file   configuration file (default: bird.conf)\n\
          \x20 -s addr   control socket address (default: {DEFAULT_CTL})\n\
          \x20 -d        debug logging to stderr\n\
          \x20 -D file   debug logging to file\n\
          \x20 -p        parse config and exit\n\
+         \x20 -R        graceful restart recovery after start\n\
          \x20 -f        run in foreground (always on this platform)\n\
          \x20 -W file   web UI credentials (default: rbird-web.json next to the config);\n\
          \x20           the web UI starts only if the file exists\n\n\
@@ -52,6 +54,7 @@ fn main() {
     let mut debug = false;
     let mut dfile: Option<String> = None;
     let mut parse_only = false;
+    let mut gr_recovery = false;
     let mut web_file: Option<String> = None;
     let web_setup = args.first().is_some_and(|a| a == "web-setup");
     if web_setup {
@@ -71,6 +74,7 @@ fn main() {
             "-d" if !client => debug = true,
             "-D" if !client => dfile = Some(val()),
             "-p" if !client => parse_only = true,
+            "-R" if !client => gr_recovery = true,
             "-W" if !client => web_file = Some(val()),
             "-f" | "-l" if !client => {}
             "-h" | "--help" => usage(),
@@ -113,6 +117,9 @@ fn main() {
     let ctl = sock.or(cfg.cli_listen.clone()).unwrap_or(DEFAULT_CTL.into());
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
     rt.block_on(async move {
+        if gr_recovery {
+            gr::start_recovery(cfg.graceful_restart_wait.unwrap_or(240));
+        }
         let mut dynrx = bgp::dynamic::init();
         let d = Arc::new(tokio::sync::Mutex::new(daemon::Daemon::new(cfg, &conf)));
         tokio::spawn(cli::serve(ctl, d.clone()));
