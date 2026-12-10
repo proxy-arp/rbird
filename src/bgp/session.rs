@@ -106,7 +106,7 @@ pub async fn run(
     incoming: &mut mpsc::UnboundedReceiver<Incoming>,
     gr: &mut GrState,
 ) -> End {
-    let peer_addr = stream.peer_addr().map(|a| a.ip()).unwrap_or(std::net::Ipv4Addr::UNSPECIFIED.into());
+    let peer_addr = stream.peer_addr().map(|a| a.ip().to_canonical()).unwrap_or(std::net::Ipv4Addr::UNSPECIFIED.into());
     let local_addr = stream.local_addr().map(|a| a.ip()).unwrap_or(std::net::Ipv4Addr::UNSPECIFIED.into());
     let (r, w) = stream.into_split();
     let (tx, mut rx) = mpsc::unbounded_channel();

@@ -183,3 +183,75 @@ impl Cap {
         Ok(())
     }
 }
+
+fn af_name(afi: u16, safi: u8) -> String {
+    match (afi, safi) {
+        (1, 1) => "ipv4".into(),
+        (2, 1) => "ipv6".into(),
+        (1, 2) => "ipv4-mc".into(),
+        (2, 2) => "ipv6-mc".into(),
+        (1, 4) => "ipv4-mpls".into(),
+        (2, 4) => "ipv6-mpls".into(),
+        (1, 128) => "vpn4-mpls".into(),
+        (2, 128) => "vpn6-mpls".into(),
+        (1, 133) => "flow4".into(),
+        (2, 133) => "flow6".into(),
+        (a, s) => format!("afi {a} safi {s}"),
+    }
+}
+
+/// Human-readable capability list (BIRD `show protocols all` style).
+pub fn describe(caps: &[Cap]) -> Vec<String> {
+    let mut v = Vec::new();
+    let mps: Vec<String> = caps.iter().filter_map(|c| if let Cap::Mp { afi, safi } = c { Some(af_name(*afi, *safi)) } else { None }).collect();
+    if !mps.is_empty() {
+        v.push("Multiprotocol".into());
+        v.push(format!("  AF announced: {}", mps.join(" ")));
+    }
+    for c in caps {
+        match c {
+            Cap::Mp { .. } => {}
+            Cap::RouteRefresh => v.push("Route refresh".into()),
+            Cap::ExtNextHop(l) => {
+                v.push("Extended next hop".into());
+                let a: Vec<String> = l.iter().map(|(a, s, _)| af_name(*a, *s as u8)).collect();
+                v.push(format!("  IPv6 nexthop: {}", a.join(" ")));
+            }
+            Cap::ExtMessage => v.push("Extended message".into()),
+            Cap::Role(r) => v.push(format!(
+                "Role: {}",
+                ["provider", "rs-server", "rs-client", "customer", "peer"].get(*r as usize).copied().unwrap_or("unknown")
+            )),
+            Cap::GracefulRestart { restart, time, afs, .. } => {
+                v.push("Graceful restart".into());
+                if *restart {
+                    v.push("  Restart recovery".into());
+                }
+                v.push(format!("  Restart time: {time}"));
+                if !afs.is_empty() {
+                    let a: Vec<String> = afs.iter().map(|g| af_name(g.afi, g.safi)).collect();
+                    v.push(format!("  AF supported: {}", a.join(" ")));
+                }
+            }
+            Cap::As4(_) => v.push("4-octet AS numbers".into()),
+            Cap::AddPath(l) => {
+                v.push("ADD-PATH".into());
+                for (a, s, m) in l {
+                    let mode = match m { 1 => "RX", 2 => "TX", _ => "RX TX" };
+                    v.push(format!("  {}: {mode}", af_name(*a, *s)));
+                }
+            }
+            Cap::EnhancedRouteRefresh => v.push("Enhanced refresh".into()),
+            Cap::Llgr(l) => {
+                v.push("Long-lived graceful restart".into());
+                let a: Vec<String> = l.iter().map(|g| af_name(g.afi, g.safi)).collect();
+                if !a.is_empty() {
+                    v.push(format!("  AF supported: {}", a.join(" ")));
+                }
+            }
+            Cap::Hostname(h) => v.push(format!("Hostname: {h}")),
+            Cap::Unknown(code, _) => v.push(format!("Unknown capability {code}")),
+        }
+    }
+    v
+}

@@ -35,9 +35,10 @@ fn details(c: &BgpConf, n: &Negotiated, peer: IpAddr, local: IpAddr) -> Vec<Stri
         format!("  Local AS:         {}", c.local_as),
         format!("  Neighbor ID:      {}", fmt_quad(n.peer_id)),
     ];
-    let caps = |l: &[Cap]| l.iter().map(|x| format!("{x:?}")).collect::<Vec<_>>().join(", ");
-    d.push(format!("  Local capabilities: {}", caps(&n.local_caps)));
-    d.push(format!("  Neighbor capabilities: {}", caps(&n.peer_caps)));
+    d.push("  Local capabilities".into());
+    d.extend(crate::msg::caps::describe(&n.local_caps).into_iter().map(|l| format!("    {l}")));
+    d.push("  Neighbor capabilities".into());
+    d.extend(crate::msg::caps::describe(&n.peer_caps).into_iter().map(|l| format!("    {l}")));
     if let Some(h) = &n.peer_hostname {
         d.push(format!("  Neighbor hostname: {h}"));
     }

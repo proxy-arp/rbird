@@ -134,8 +134,41 @@ fn main() {
                 }
             }
         });
-        let _ = tokio::signal::ctrl_c().await;
+        wait_for_shutdown(d.clone(), conf.clone()).await;
         log::info!("Shutting down");
         d.lock().await.shutdown().await;
     });
+}
+
+/// Block until SIGINT/SIGTERM (Ctrl-C on Windows). On Unix, SIGHUP reloads the config
+/// like `birdc configure`.
+async fn wait_for_shutdown(d: cli::Shared, conf: String) {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let (Ok(mut term), Ok(mut hup)) = (signal(SignalKind::terminate()), signal(SignalKind::hangup())) else {
+            let _ = tokio::signal::ctrl_c().await;
+            return;
+        };
+        loop {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => return,
+                _ = term.recv() => return,
+                _ = hup.recv() => {
+                    log::info!("SIGHUP: reconfiguring from {conf}");
+                    match daemon::load(&conf) {
+                        Ok(c) => {
+                            let _ = d.lock().await.reconfigure(c, false).await;
+                        }
+                        Err(e) => log::error!("SIGHUP: {e}"),
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (d, conf);
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
