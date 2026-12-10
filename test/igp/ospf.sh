@@ -33,9 +33,9 @@ rbc show route 10.82.0.0/16 all | grep -q "ospf_metric2: 777" || fail "E2 metric
 rbc show route 10.82.0.0/16 all | grep -q "ospf_tag: 0x0000002a" || fail "E2 tag 42"
 rbc show route 10.82.0.0/16 | grep -q "E2 (150/10/777) \[2a\] \[10.50.0.2\]" || fail "BIRD-style E2 route info"
 bdc show route 10.91.0.0/24 all
-bdc show route 10.91.0.0/24 all | grep -Eq "ospf[._]metric1: 12" || fail "BIRD should see 7 + 5"
-bdc show route 10.81.0.0/16 all | grep -Eq "ospf[._]metric2: 10000" || fail "default E2 metric 10000"
-bdc show route 10.83.0.0/16 all | grep -Eq "ospf[._]metric1: 57" || fail "E1 metric 50 + 7"
+bdc show route 10.91.0.0/24 all | grep -Eiq "ospf[._]metric1: 12" || fail "BIRD should see 7 + 5"
+bdc show route 10.81.0.0/16 all | grep -Eiq "ospf[._]metric2: 10000" || fail "default E2 metric 10000"
+bdc show route 10.83.0.0/16 all | grep -Eiq "ospf[._]metric1: 57" || fail "E1 metric 50 + 7"
 bdc show route 10.91.0.0/24 | grep -q "via 10.50.0.1 on vbd" || fail "BIRD next hop"
 echo "OK: metrics, tags and next hops"
 RB ip route show 10.92.0.0/24 | grep -q "via 10.50.0.2 dev vrb proto bird" || fail "OSPF route not in kernel"
