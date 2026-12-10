@@ -54,6 +54,26 @@ fn prompt(q: &str) -> String {
 
 /// Interactive setup: asks for user, password and listen address.
 pub fn setup(path: &str) -> i32 {
+    // Non-interactive: RBIRD_WEB_PASSWORD [+ RBIRD_WEB_USER, RBIRD_WEB_LISTEN]
+    if let Ok(pw) = std::env::var("RBIRD_WEB_PASSWORD") {
+        if pw.len() < 8 {
+            eprintln!("RBIRD_WEB_PASSWORD must have at least 8 characters");
+            return 1;
+        }
+        let user = std::env::var("RBIRD_WEB_USER").unwrap_or_else(|_| "admin".into());
+        let listen = std::env::var("RBIRD_WEB_LISTEN").unwrap_or_else(|_| DEFAULT_WEB.into());
+        let r = hash_password(&pw).and_then(|hash| save(path, &Creds { user, hash, listen: listen.clone() }));
+        return match r {
+            Ok(()) => {
+                println!("Saved credentials to {path}; web UI at http://{listen}/");
+                0
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        };
+    }
     println!("=== rbird web UI setup ===");
     let user = loop {
         let u = prompt("Username [admin]: ");

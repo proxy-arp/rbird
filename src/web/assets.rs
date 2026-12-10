@@ -33,3 +33,6 @@ pub async fn js() -> Response {
 pub async fn views() -> Response {
     file("application/javascript; charset=utf-8", include_str!("static/views.js"))
 }
+pub async fn views2() -> Response {
+    file("application/javascript; charset=utf-8", include_str!("static/views2.js"))
+}

@@ -13,6 +13,7 @@ mod net;
 mod proto;
 mod rib;
 mod util;
+mod web;
 
 use std::sync::Arc;
 
@@ -27,7 +28,10 @@ fn usage() -> ! {
          \x20 -d        debug logging to stderr\n\
          \x20 -D file   debug logging to file\n\
          \x20 -p        parse config and exit\n\
-         \x20 -f        run in foreground (always on this platform)"
+         \x20 -f        run in foreground (always on this platform)\n\
+         \x20 -W file   web UI credentials (default: rbird-web.json next to the config);\n\
+         \x20           the web UI starts only if the file exists\n\n\
+         \x20 rbird web-setup [-c conf] [-W file]   create web UI login (user/password/listen)"
     );
     std::process::exit(2)
 }
@@ -44,6 +48,11 @@ fn main() {
     let mut debug = false;
     let mut dfile: Option<String> = None;
     let mut parse_only = false;
+    let mut web_file: Option<String> = None;
+    let web_setup = args.first().is_some_and(|a| a == "web-setup");
+    if web_setup {
+        args.remove(0);
+    }
     let mut rest = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -58,6 +67,7 @@ fn main() {
             "-d" if !client => debug = true,
             "-D" if !client => dfile = Some(val()),
             "-p" if !client => parse_only = true,
+            "-W" if !client => web_file = Some(val()),
             "-f" | "-l" if !client => {}
             "-h" | "--help" => usage(),
             _ if client => rest.push(args[i].clone()),
@@ -68,6 +78,13 @@ fn main() {
     if client {
         let cmd = if rest.is_empty() { None } else { Some(rest.join(" ")) };
         std::process::exit(cli::client::run(sock.as_deref().unwrap_or(DEFAULT_CTL), cmd));
+    }
+    let web_file = web_file.unwrap_or_else(|| {
+        let dir = std::path::Path::new(&conf).parent().filter(|p| !p.as_os_str().is_empty());
+        dir.map(|d| d.join("rbird-web.json").to_string_lossy().into_owned()).unwrap_or("rbird-web.json".into())
+    });
+    if web_setup {
+        std::process::exit(auth::setup(&web_file));
     }
     let cfg = match daemon::load(&conf) {
         Ok(c) => c,
@@ -95,6 +112,12 @@ fn main() {
         let mut dynrx = bgp::dynamic::init();
         let d = Arc::new(tokio::sync::Mutex::new(daemon::Daemon::new(cfg, &conf)));
         tokio::spawn(cli::serve(ctl, d.clone()));
+        match auth::load(&web_file) {
+            Some(c) => {
+                tokio::spawn(web::serve(d.clone(), c, web_file.clone()));
+            }
+            None => log::info!("Web UI disabled (run `rbird web-setup` to enable)"),
+        }
         let dd = d.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));

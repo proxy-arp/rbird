@@ -157,6 +157,7 @@ pub async fn serve(d: Shared, creds: Creds, creds_path: String) {
         .route("/app.css", get(assets::css))
         .route("/app.js", get(assets::js))
         .route("/views.js", get(assets::views))
+        .route("/views2.js", get(assets::views2))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/me", get(me))
