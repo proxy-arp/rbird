@@ -95,7 +95,9 @@ impl Parser {
             }
             "password" => {
                 b.password = Some(self.string()?);
-                log::warn!("TCP-MD5 password is not supported on this platform; ignored");
+                if !crate::os::HAS_MD5 {
+                    log::warn!("TCP-MD5 needs Linux; password will not be applied on this system");
+                }
             }
             "ttl" => {
                 two(self, "security")?;

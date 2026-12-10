@@ -297,7 +297,7 @@ pub struct PipeConf {
 pub enum ProtoKind {
     Device { scan_time: u32 },
     Direct { interfaces: Vec<String> },
-    Kernel { persist: bool, learn: bool, scan_time: u32, kernel_table: Option<u32> },
+    Kernel { persist: bool, learn: bool, scan_time: u32, kernel_table: Option<u32>, metric: u32 },
     Static { routes: Vec<StaticRoute>, check_link: bool, igp_table: Option<String> },
     Bgp(Box<BgpConf>),
     Pipe(PipeConf),

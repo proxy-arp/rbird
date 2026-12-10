@@ -1,9 +1,31 @@
 //! `rbirdc`-style client: interactive or one-shot.
 
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpStream;
+use std::io::{BufRead, BufReader, Read, Write};
 
-fn read_reply(r: &mut BufReader<TcpStream>) -> std::io::Result<bool> {
+trait Stream: Read + Write {
+    fn dup(&self) -> std::io::Result<Box<dyn Stream>>;
+}
+impl Stream for std::net::TcpStream {
+    fn dup(&self) -> std::io::Result<Box<dyn Stream>> {
+        Ok(Box::new(self.try_clone()?))
+    }
+}
+#[cfg(unix)]
+impl Stream for std::os::unix::net::UnixStream {
+    fn dup(&self) -> std::io::Result<Box<dyn Stream>> {
+        Ok(Box::new(self.try_clone()?))
+    }
+}
+
+fn open(addr: &str) -> std::io::Result<Box<dyn Stream>> {
+    #[cfg(unix)]
+    if addr.starts_with('/') {
+        return Ok(Box::new(std::os::unix::net::UnixStream::connect(addr)?));
+    }
+    Ok(Box::new(std::net::TcpStream::connect(addr)?))
+}
+
+fn read_reply(r: &mut BufReader<Box<dyn Stream>>) -> std::io::Result<bool> {
     let mut line = String::new();
     loop {
         line.clear();
@@ -26,14 +48,20 @@ fn read_reply(r: &mut BufReader<TcpStream>) -> std::io::Result<bool> {
 }
 
 pub fn run(addr: &str, cmd: Option<String>) -> i32 {
-    let s = match TcpStream::connect(addr) {
+    let s = match open(addr) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("Unable to connect to server control socket ({addr}): {e}");
             return 1;
         }
     };
-    let mut w = s.try_clone().expect("clone socket");
+    let mut w = match s.dup() {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
     let mut r = BufReader::new(s);
     let mut greet = String::new();
     let _ = r.read_line(&mut greet);

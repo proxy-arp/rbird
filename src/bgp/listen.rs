@@ -17,6 +17,10 @@ struct Registry {
     ranges: Vec<(u16, Prefix, usize, mpsc::UnboundedSender<Incoming>)>,
     /// connections accepted by a range protocol, waiting for the spawned instance
     pending: HashMap<(u16, IpAddr), Incoming>,
+    /// TCP-MD5 keys per (port, peer)
+    keys: HashMap<(u16, IpAddr), String>,
+    /// raw listening sockets per port (for installing keys)
+    fds: HashMap<u16, Vec<crate::os::RawSock>>,
     /// running listeners per port
     listening: HashMap<u16, tokio::task::JoinHandle<()>>,
 }
@@ -47,6 +51,18 @@ async fn listen_loop(port: u16) {
         return;
     }
     log::info!("BGP: listening on port {port}");
+    {
+        let mut r = reg().lock().unwrap();
+        let fds: Vec<_> = listeners.iter().map(crate::os::raw).collect();
+        for ((p, ip), k) in r.keys.iter().filter(|(k, _)| k.0 == port) {
+            for fd in &fds {
+                if let Err(e) = crate::os::set_md5(*fd, *ip, Some(k)) {
+                    log::error!("BGP: TCP-MD5 key for {ip} (port {p}): {e}");
+                }
+            }
+        }
+        r.fds.insert(port, fds);
+    }
     let (tx, mut rx) = mpsc::unbounded_channel::<Incoming>();
     for l in listeners {
         let tx = tx.clone();
@@ -126,4 +142,19 @@ pub fn handoff(port: u16, c: Incoming) -> Result<bool, Incoming> {
 /// Drop a hand-off that was never picked up.
 pub fn cancel_pending(port: u16, ip: IpAddr) {
     reg().lock().unwrap().pending.remove(&(port, norm(ip)));
+}
+
+/// Install / remove a TCP-MD5 key for a neighbor on the listening sockets.
+pub fn set_key(port: u16, ip: IpAddr, key: Option<String>) {
+    let mut r = reg().lock().unwrap();
+    let ip = norm(ip);
+    for fd in r.fds.get(&port).cloned().unwrap_or_default() {
+        if let Err(e) = crate::os::set_md5(fd, ip, key.as_deref()) {
+            log::error!("BGP: TCP-MD5 key for {ip} (port {port}): {e}");
+        }
+    }
+    match key {
+        Some(k) => r.keys.insert((port, ip), k),
+        None => r.keys.remove(&(port, ip)),
+    };
 }

@@ -10,6 +10,7 @@ mod filter;
 mod logger;
 mod msg;
 mod net;
+mod os;
 mod proto;
 mod rib;
 mod util;
@@ -17,7 +18,7 @@ mod web;
 
 use std::sync::Arc;
 
-const DEFAULT_CTL: &str = "127.0.0.1:3179";
+use os::DEFAULT_CTL;
 
 fn usage() -> ! {
     eprintln!(

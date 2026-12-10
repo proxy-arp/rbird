@@ -46,11 +46,30 @@ async fn connect(c: &BgpConf) -> std::io::Result<TcpStream> {
     if let Some(l) = c.local_ip {
         sock.bind(SocketAddr::new(l, 0))?;
     }
+    if let Some(pw) = &c.password {
+        crate::os::set_md5(crate::os::raw(&sock), ip, Some(pw))?;
+    }
+    ttl_opts(crate::os::raw(&sock), ip.is_ipv6(), c);
     let s = tokio::time::timeout(Duration::from_secs(c.connect_retry_time.max(5) as u64), sock.connect(addr))
         .await
         .map_err(|_| std::io::Error::other("connect timeout"))??;
     s.set_nodelay(true)?;
     Ok(s)
+}
+
+/// TTL handling: GTSM (`ttl security`) or multihop TTL. Failures are logged, not fatal.
+pub fn ttl_opts(fd: crate::os::RawSock, v6: bool, c: &BgpConf) {
+    let hops = c.multihop.unwrap_or(1).max(1);
+    let r = if c.ttl_security {
+        crate::os::set_ttl(fd, v6, 255).and_then(|_| crate::os::set_min_ttl(fd, v6, 256u16.saturating_sub(hops as u16) as u8))
+    } else if c.multihop.is_some() {
+        crate::os::set_ttl(fd, v6, hops)
+    } else {
+        Ok(())
+    };
+    if let Err(e) = r {
+        log::warn!("BGP: TTL option for {:?}: {e}", c.neighbor_ip);
+    }
 }
 
 pub async fn run(mut env: ProtoEnv) {
@@ -65,6 +84,9 @@ pub async fn run(mut env: ProtoEnv) {
         env.status.lock().unwrap().details = vec![format!("Neighbor AS: {a}")];
     }
     let mut incoming = listen::register(c.local_port, env.id, c.neighbor_ip, c.neighbor_range);
+    if let (Some(pw), Some(ip)) = (&c.password, c.neighbor_ip) {
+        listen::set_key(c.local_port, ip, Some(pw.clone()));
+    }
     if c.neighbor_ip.is_none() {
         return dynamic::run_parent(env, incoming, c.local_port).await;
     }
@@ -110,7 +132,11 @@ pub async fn run(mut env: ProtoEnv) {
                     }
                 }
             } => Some(r),
-            Some((s, _)) = incoming.recv() => { let _ = s.set_nodelay(true); Some(s) },
+            Some((s, _)) = incoming.recv() => {
+                let _ = s.set_nodelay(true);
+                ttl_opts(crate::os::raw(&s), s.peer_addr().map(|a| a.is_ipv6()).unwrap_or(false), &c);
+                Some(s)
+            },
             _ = tokio::time::sleep(Duration::from_secs(30)), if dynamic => break,
             cmd = crate::proto::next_cmd(&mut env.cmd) => {
                 match cmd {
@@ -184,6 +210,9 @@ pub async fn run(mut env: ProtoEnv) {
         }
     }
     listen::unregister(env.id);
+    if let (Some(_), Some(ip)) = (&c.password, c.neighbor_ip) {
+        listen::set_key(c.local_port, ip, None);
+    }
     env.close_channels();
     env.set_state(State::Down, "");
 }

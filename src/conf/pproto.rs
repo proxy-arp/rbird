@@ -25,7 +25,7 @@ impl Parser {
         let kind = match typ.as_str() {
             "device" => ProtoKind::Device { scan_time: 60 },
             "direct" => ProtoKind::Direct { interfaces: vec![] },
-            "kernel" => ProtoKind::Kernel { persist: false, learn: false, scan_time: 60, kernel_table: None },
+            "kernel" => ProtoKind::Kernel { persist: false, learn: false, scan_time: 60, kernel_table: None, metric: 32 },
             "static" => ProtoKind::Static { routes: vec![], check_link: false, igp_table: None },
             "bgp" => ProtoKind::Bgp(Box::default()),
             "pipe" => ProtoKind::Pipe(PipeConf { peer_table: String::new() }),
@@ -163,11 +163,12 @@ impl Parser {
                 }
                 Ok(())
             }
-            ProtoKind::Kernel { persist, learn, scan_time, kernel_table } => {
+            ProtoKind::Kernel { persist, learn, scan_time, kernel_table, metric } => {
                 self.next();
                 match kw.as_str() {
                     "persist" => *persist = self.bool_opt()?,
                     "learn" => *learn = self.bool_opt()?,
+                    "metric" => *metric = self.u32()?,
                     "scan" => {
                         self.expect_kw("time")?;
                         *scan_time = self.time()?

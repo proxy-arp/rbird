@@ -1,4 +1,4 @@
-//! Control socket server (birdc-compatible-ish line protocol over TCP).
+//! Control socket server (birdc-style line protocol over a UNIX socket or TCP).
 //!
 //! Reply lines: "CODE-text" for continuation, "CODE text" for the final line.
 
@@ -45,7 +45,43 @@ impl Reply {
     }
 }
 
+/// Serve one control connection (any byte stream).
+async fn conn<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + 'static>(s: S, d: Shared) {
+    let (r, mut w) = tokio::io::split(s);
+    let mut lines = BufReader::new(r).lines();
+    let _ = w.write_all(format!("0001 rbird {} ready.
+", env!("CARGO_PKG_VERSION")).as_bytes()).await;
+    while let Ok(Some(line)) = lines.next_line().await {
+        let rep = handle(&d, line.trim()).await;
+        if w.write_all(rep.encode().as_bytes()).await.is_err() || rep.quit {
+            break;
+        }
+    }
+}
+
+/// Control socket: a path (UNIX socket, Unix only) or host:port (TCP).
 pub async fn serve(addr: String, d: Shared) {
+    #[cfg(unix)]
+    if addr.starts_with('/') {
+        let _ = std::fs::remove_file(&addr);
+        let l = match tokio::net::UnixListener::bind(&addr) {
+            Ok(l) => l,
+            Err(e) => {
+                log::error!("Cannot create control socket {addr}: {e}");
+                return;
+            }
+        };
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&addr, std::fs::Permissions::from_mode(0o660));
+        }
+        log::info!("Control socket listening on {addr}");
+        loop {
+            if let Ok((s, _)) = l.accept().await {
+                tokio::spawn(conn(s, d.clone()));
+            }
+        }
+    }
     let l = match TcpListener::bind(&addr).await {
         Ok(l) => l,
         Err(e) => {
@@ -56,18 +92,7 @@ pub async fn serve(addr: String, d: Shared) {
     log::info!("Control socket listening on {addr}");
     loop {
         let Ok((s, _)) = l.accept().await else { continue };
-        let d = d.clone();
-        tokio::spawn(async move {
-            let (r, mut w) = s.into_split();
-            let mut lines = BufReader::new(r).lines();
-            let _ = w.write_all(format!("0001 rbird {} ready.\n", env!("CARGO_PKG_VERSION")).as_bytes()).await;
-            while let Ok(Some(line)) = lines.next_line().await {
-                let rep = handle(&d, line.trim()).await;
-                if w.write_all(rep.encode().as_bytes()).await.is_err() || rep.quit {
-                    break;
-                }
-            }
-        });
+        tokio::spawn(conn(s, d.clone()));
     }
 }
 
