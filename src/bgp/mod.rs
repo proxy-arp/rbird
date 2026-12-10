@@ -1,0 +1,176 @@
+//! BGP protocol: lifecycle (connect / retry / error backoff / graceful restart).
+
+pub mod export;
+pub mod import;
+pub mod listen;
+pub mod open;
+pub mod session;
+pub mod session2;
+pub mod sexport;
+
+use crate::conf::{BgpConf, NeighborAs, ProtoKind};
+use crate::proto::{Cmd, ProtoEnv, State};
+use std::net::{IpAddr, SocketAddr};
+use std::time::{Duration, Instant};
+use tokio::net::TcpStream;
+
+/// Why a session ended.
+#[derive(Debug, Clone)]
+pub enum End {
+    /// Administrative command (stop/restart/...)
+    Cmd(Cmd),
+    /// Error (we sent or received a NOTIFICATION, or TCP failure)
+    Error { msg: String, notif_rcvd: bool, gr_ok: bool },
+}
+
+pub fn conf_of(env: &ProtoEnv) -> BgpConf {
+    match &env.conf.kind {
+        ProtoKind::Bgp(b) => (**b).clone(),
+        _ => unreachable!(),
+    }
+}
+
+/// Is this an iBGP session (given the remote AS)?
+pub fn is_ibgp(c: &BgpConf, peer_as: u32) -> bool {
+    peer_as == c.local_as || (c.confederation_member && c.confederation.is_some())
+}
+
+async fn connect(c: &BgpConf) -> std::io::Result<TcpStream> {
+    let ip = c.neighbor_ip.ok_or_else(|| std::io::Error::other("no neighbor address"))?;
+    let addr = SocketAddr::new(ip, c.neighbor_port);
+    let sock = match ip {
+        IpAddr::V4(_) => tokio::net::TcpSocket::new_v4()?,
+        IpAddr::V6(_) => tokio::net::TcpSocket::new_v6()?,
+    };
+    if let Some(l) = c.local_ip {
+        sock.bind(SocketAddr::new(l, 0))?;
+    }
+    let s = tokio::time::timeout(Duration::from_secs(c.connect_retry_time.max(5) as u64), sock.connect(addr))
+        .await
+        .map_err(|_| std::io::Error::other("connect timeout"))??;
+    s.set_nodelay(true)?;
+    Ok(s)
+}
+
+pub async fn run(mut env: ProtoEnv) {
+    let c = conf_of(&env);
+    if c.local_as == 0 || c.neighbor_as.is_none() || (c.neighbor_ip.is_none() && c.neighbor_range.is_none()) {
+        env.set_error("Local AS / neighbor not configured");
+        env.set_state(State::Down, "Error: incomplete configuration");
+        while !matches!(crate::proto::next_cmd(&mut env.cmd).await, Cmd::Shutdown) {}
+        return;
+    }
+    if let Some(NeighborAs::Asn(a)) = c.neighbor_as {
+        env.status.lock().unwrap().details = vec![format!("Neighbor AS: {a}")];
+    }
+    let mut incoming = listen::register(c.local_port, env.id, c.neighbor_ip, c.neighbor_range);
+    let mut enabled = !env.conf.disabled;
+    let mut err_wait = c.error_wait_time.0;
+    let mut last_err: Option<Instant> = None;
+    let mut gr = session::GrState::default();
+    loop {
+        if !enabled {
+            env.set_state(State::Down, "");
+            env.close_channels();
+            gr = session::GrState::default();
+            match crate::proto::next_cmd(&mut env.cmd).await {
+                Cmd::Enable | Cmd::Restart => enabled = true,
+                Cmd::Shutdown => break,
+                _ => {}
+            }
+            continue;
+        }
+        env.set_state(State::Start, if c.passive { "Passive" } else { "Connect" });
+        // Establish TCP: active connect (after delay) or passive accept
+        let delay = Duration::from_secs(c.connect_delay_time as u64);
+        let st = env.status.clone();
+        let pname = env.conf.name.clone();
+        let stream = tokio::select! {
+            r = async {
+                if c.passive || c.neighbor_ip.is_none() { std::future::pending::<()>().await; }
+                tokio::time::sleep(delay).await;
+                loop {
+                    st.lock().unwrap().info = "Connect".into();
+                    match connect(&c).await {
+                        Ok(s) => return s,
+                        Err(e) => {
+                            {
+                                let mut g = st.lock().unwrap();
+                                g.info = "Active".into();
+                                g.last_error = Some(format!("Socket: {e}"));
+                            }
+                            log::debug!("{pname}: connect failed: {e}");
+                            tokio::time::sleep(Duration::from_secs(c.connect_retry_time as u64)).await;
+                        }
+                    }
+                }
+            } => Some(r),
+            Some((s, _)) = incoming.recv() => { let _ = s.set_nodelay(true); Some(s) },
+            cmd = crate::proto::next_cmd(&mut env.cmd) => {
+                match cmd {
+                    Cmd::Disable => enabled = false,
+                    Cmd::Shutdown => break,
+                    _ => {}
+                }
+                None
+            }
+            _ = gr.timer() => {
+                log::info!("{}: graceful restart timer expired", env.conf.name);
+                gr = session::GrState::default();
+                env.close_channels();
+                None
+            }
+        };
+        let Some(stream) = stream else { continue };
+        let end = session::run(&mut env, &c, stream, &mut incoming, &mut gr).await;
+        match end {
+            End::Cmd(Cmd::Disable) => {
+                enabled = false;
+            }
+            End::Cmd(Cmd::Shutdown) => break,
+            End::Cmd(_) => {
+                env.close_channels();
+                gr = session::GrState::default();
+            }
+            End::Error { msg, notif_rcvd, gr_ok } => {
+                log::warn!("{}: session error: {msg}", env.conf.name);
+                env.set_error(&msg);
+                if !gr_ok {
+                    env.close_channels();
+                    gr = session::GrState::default();
+                }
+                if c.disable_after_error || (notif_rcvd && c.disable_after_cease && msg.contains("Cease")) {
+                    enabled = false;
+                    continue;
+                }
+                // Error wait time with exponential backoff, reset after error_forget_time
+                if last_err.is_some_and(|t| t.elapsed().as_secs() > c.error_forget_time as u64) {
+                    err_wait = c.error_wait_time.0;
+                }
+                last_err = Some(Instant::now());
+                env.set_state(State::Start, "Idle");
+                let wait = Duration::from_secs(err_wait as u64);
+                err_wait = (err_wait * 2).min(c.error_wait_time.1.max(c.error_wait_time.0));
+                let until = tokio::time::Instant::now() + wait;
+                let mut quit = false;
+                loop {
+                    tokio::select! {
+                        _ = tokio::time::sleep_until(until) => break,
+                        cmd = crate::proto::next_cmd(&mut env.cmd) => match cmd {
+                            Cmd::Disable => { enabled = false; break; }
+                            Cmd::Shutdown => { quit = true; break; }
+                            Cmd::Enable | Cmd::Restart => break,
+                            Cmd::Reload(..) => {}
+                        }
+                    }
+                }
+                if quit {
+                    break;
+                }
+            }
+        }
+    }
+    listen::unregister(env.id);
+    env.close_channels();
+    env.set_state(State::Down, "");
+}

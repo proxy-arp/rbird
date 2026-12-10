@@ -1,0 +1,402 @@
+//! `show ...` command implementations.
+
+use super::Reply;
+use crate::daemon::Daemon;
+use crate::filter::{Filter, Verdict, run_filter};
+use crate::net::{Prefix, fmt_quad};
+use crate::rib::{Dest, Route};
+use crate::util::{fmt_since, fmt_time};
+use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
+
+pub fn status(d: &Daemon) -> Reply {
+    Reply::ok(vec![
+        format!("rbird {}", env!("CARGO_PKG_VERSION")),
+        format!("Router ID is {}", fmt_quad(d.ctx.router_id)),
+        format!("Hostname is {}", d.ctx.hostname),
+        format!("Current server time is {}", fmt_time(std::time::SystemTime::now())),
+        format!("Last reboot on {}", fmt_time(d.started)),
+        format!("Last reconfiguration on {}", fmt_time(d.reconfigured)),
+        if d.shutting_down { "Shutdown in progress".into() } else { "Daemon is up and running".into() },
+    ])
+}
+
+fn filter_name(f: &Filter) -> String {
+    match f {
+        Filter::AcceptAll => "ACCEPT".into(),
+        Filter::RejectAll => "REJECT".into(),
+        Filter::Named(n, _) => n.clone(),
+        Filter::Where(_) | Filter::Inline(_) => "(unnamed)".into(),
+    }
+}
+
+pub fn protocols(d: &Daemon, pat: &str, all: bool) -> Reply {
+    let mut l = vec![format!("{:<12} {:<10} {:<10} {:<6} {:<12} Info", "Name", "Proto", "Table", "State", "Since")];
+    for h in d.find(pat) {
+        let st = h.status.lock().unwrap().clone();
+        let chans = h.channels.lock().unwrap().clone();
+        let table = if chans.len() == 1 { chans[0].table.name.clone() } else { "---".into() };
+        let mut info = st.info.clone();
+        if st.state != crate::proto::State::Up
+            && let Some(e) = &st.last_error
+        {
+            info = format!("{info:<12}  {e}");
+        }
+        l.push(format!(
+            "{:<12} {:<10} {:<10} {:<6} {:<12} {}",
+            h.conf.name,
+            h.conf.kind.type_name(),
+            table,
+            st.state.name(),
+            fmt_since(st.since),
+            info
+        ));
+        if !all {
+            continue;
+        }
+        if let Some(desc) = &h.conf.description {
+            l.push(format!("  Description:    {desc}"));
+        }
+        for x in &st.details {
+            l.push(format!("  {x}"));
+        }
+        if let Some(e) = &st.last_error {
+            l.push(format!("  Last error:     {e}"));
+        }
+        for ch in chans {
+            let preferred = ch
+                .table
+                .snapshot()
+                .iter()
+                .filter(|(_, v)| v.first().is_some_and(|r| r.proto_id == h.id))
+                .count();
+            let s = &ch.stats;
+            l.push(format!("  Channel {}", if ch.conf.afi == crate::net::Afi::Ipv4 { "ipv4" } else { "ipv6" }));
+            l.push(format!("    State:          {}", if st.state == crate::proto::State::Up { "UP" } else { "DOWN" }));
+            l.push(format!("    Table:          {}", ch.table.name));
+            l.push(format!("    Preference:     {}", ch.default_pref));
+            l.push(format!("    Input filter:   {}", filter_name(&ch.conf.import)));
+            l.push(format!("    Output filter:  {}", filter_name(&ch.conf.export)));
+            if let Some(li) = ch.conf.import_limit {
+                l.push(format!("    Import limit:   {} action {:?}", li.max, li.action));
+            }
+            l.push(format!(
+                "    Routes:         {} imported, {} filtered, {} exported, {} preferred",
+                ch.imported_count(),
+                ch.filtered_count(),
+                s.exported.load(Relaxed),
+                preferred
+            ));
+            l.push("    Route change stats:     received   rejected   filtered    ignored   accepted".into());
+            l.push(format!(
+                "      Import updates:     {:>10} {:>10} {:>10} {:>10} {:>10}",
+                s.import_updates.load(Relaxed),
+                0,
+                s.import_rejected.load(Relaxed),
+                0,
+                s.import_updates.load(Relaxed).saturating_sub(s.import_rejected.load(Relaxed))
+            ));
+            l.push(format!("      Import withdraws:   {:>10} {:>10} {:>10} {:>10} {:>10}", s.import_withdraws.load(Relaxed), 0, "---", 0, s.import_withdraws.load(Relaxed)));
+            l.push(format!("      Export updates:     {:>10} {:>10} {:>10} {:>10} {:>10}", s.export_updates.load(Relaxed) + s.export_rejected.load(Relaxed), 0, s.export_rejected.load(Relaxed), "---", s.export_updates.load(Relaxed)));
+            l.push(format!("      Export withdraws:   {:>10} {:>10} {:>10} {:>10} {:>10}", s.export_withdraws.load(Relaxed), "---", "---", "---", s.export_withdraws.load(Relaxed)));
+        }
+        l.push(String::new());
+    }
+    Reply::ok(l)
+}
+
+fn dest_str(r: &Route) -> &'static str {
+    match r.dest {
+        Dest::Unicast => "unicast",
+        Dest::Blackhole => "blackhole",
+        Dest::Unreachable => "unreachable",
+        Dest::Prohibit => "prohibited",
+    }
+}
+
+pub fn fmt_route(r: &Route, best: bool, all: bool, out: &mut Vec<String>, first: bool) {
+    let net = if first { r.net.to_string() } else { String::new() };
+    let mut extra = String::new();
+    if r.bgp.is_some() {
+        let o = match r.attrs.origin {
+            crate::attrs::Origin::Igp => "i",
+            crate::attrs::Origin::Egp => "e",
+            crate::attrs::Origin::Incomplete => "?",
+        };
+        let p = r.attrs.as_path.to_string();
+        extra = if p.is_empty() { format!(" [{o}]") } else { format!(" [AS{}{o}]", r.attrs.as_path.last().map(|x| x.to_string()).unwrap_or(p)) };
+    }
+    out.push(format!(
+        "{:<20} {} [{} {}{}] {}({}){}",
+        net,
+        dest_str(r),
+        r.proto_name,
+        fmt_since(r.since),
+        r.from.filter(|f| Some(*f) != r.gw).map(|f| format!(" from {f}")).unwrap_or_default(),
+        if best { "* " } else { "" },
+        r.preference,
+        extra
+    ));
+    if r.dest == Dest::Unicast {
+        match (r.gw, &r.ifname) {
+            (Some(g), Some(i)) => out.push(format!("\tvia {g} on {i}")),
+            (Some(g), None) => out.push(format!("\tvia {g}")),
+            (None, Some(i)) => out.push(format!("\tdev {i}")),
+            _ => {}
+        }
+    }
+    if !all {
+        return;
+    }
+    out.push(format!("\tType: {} univ", r.source.name().trim_start_matches("RTS_")));
+    if let Some(m) = r.igp_metric {
+        out.push(format!("\tigp_metric: {m}"));
+    }
+    if r.bgp.is_none() && r.attrs.as_path.segs.is_empty() && r.attrs.communities.is_empty() {
+        return;
+    }
+    let a = &r.attrs;
+    out.push(format!("\tBGP.origin: {}", a.origin));
+    out.push(format!("\tBGP.as_path: {}", a.as_path));
+    if let Some(n) = a.next_hop {
+        let ll = a.next_hop_ll.map(|x| format!(" {x}")).unwrap_or_default();
+        out.push(format!("\tBGP.next_hop: {n}{ll}"));
+    }
+    if let Some(m) = a.med {
+        out.push(format!("\tBGP.med: {m}"));
+    }
+    if let Some(lp) = a.local_pref {
+        out.push(format!("\tBGP.local_pref: {lp}"));
+    }
+    if a.atomic_aggr {
+        out.push("\tBGP.atomic_aggr:".into());
+    }
+    if let Some((asn, ip)) = a.aggregator {
+        out.push(format!("\tBGP.aggregator: {ip} AS{asn}"));
+    }
+    if !a.communities.is_empty() {
+        let c: Vec<String> = a.communities.iter().map(|c| crate::attrs::fmt_community(*c)).collect();
+        out.push(format!("\tBGP.community: {}", c.join(" ")));
+    }
+    if !a.ext_communities.is_empty() {
+        let c: Vec<String> = a.ext_communities.iter().map(|c| c.to_string()).collect();
+        out.push(format!("\tBGP.ext_community: {}", c.join(" ")));
+    }
+    if !a.large_communities.is_empty() {
+        let c: Vec<String> = a.large_communities.iter().map(|c| c.to_string()).collect();
+        out.push(format!("\tBGP.large_community: {}", c.join(" ")));
+    }
+    if let Some(o) = a.originator_id {
+        out.push(format!("\tBGP.originator_id: {}", fmt_quad(o)));
+    }
+    if !a.cluster_list.is_empty() {
+        let c: Vec<String> = a.cluster_list.iter().map(|c| fmt_quad(*c)).collect();
+        out.push(format!("\tBGP.cluster_list: {}", c.join(" ")));
+    }
+    if let Some(o) = a.otc {
+        out.push(format!("\tBGP.otc: {o}"));
+    }
+}
+
+pub fn symbols(d: &Daemon) -> Reply {
+    let mut l = Vec::new();
+    for n in d.cfg.defines.keys() {
+        l.push(format!("{n:<20} constant"));
+    }
+    for n in d.cfg.funcs.keys() {
+        l.push(format!("{n:<20} function"));
+    }
+    for n in d.cfg.filters.keys() {
+        l.push(format!("{n:<20} filter"));
+    }
+    for t in d.ctx.tables.keys() {
+        l.push(format!("{t:<20} routing table"));
+    }
+    for p in &d.protos {
+        l.push(format!("{:<20} protocol", p.conf.name));
+    }
+    for t in d.cfg.templates.keys() {
+        l.push(format!("{t:<20} template"));
+    }
+    l.sort();
+    Reply::ok(l)
+}
+
+pub fn memory(d: &Daemon) -> Reply {
+    let (mut nets, mut routes) = (0, 0);
+    for t in d.ctx.tables.values() {
+        let (n, r) = t.count();
+        nets += n;
+        routes += r;
+    }
+    Reply::ok(vec![
+        "BIRD memory usage (approximate)".into(),
+        format!("  Routing tables: {} networks, {} routes (~{} kB)", nets, routes, routes * 400 / 1024),
+        format!("  Protocols:      {}", d.protos.len()),
+    ])
+}
+
+pub fn parse_expr(d: &Daemon, src: &str) -> Result<crate::filter::Expr, String> {
+    let mut p = crate::conf::parser::Parser::new(src)?;
+    p.cfg.defines = d.cfg.defines.clone();
+    p.cfg.funcs = d.cfg.funcs.clone();
+    p.cfg.filters = d.cfg.filters.clone();
+    p.locals.push(vec![]);
+    p.expr()
+}
+
+pub fn eval(d: &Daemon, src: &str) -> Reply {
+    match parse_expr(d, src).and_then(|e| crate::filter::eval_const(&e, &d.cfg.funcs)) {
+        Ok(v) => Reply::ok(vec![v.to_string()]),
+        Err(e) => Reply::err(8008, format!("runtime error: {e}")),
+    }
+}
+
+pub fn route(d: &Daemon, line: &str, args: &[String]) -> Reply {
+    let mut all = false;
+    let mut count = false;
+    let mut primary = false;
+    let mut tables: Vec<String> = vec![];
+    let mut proto: Option<String> = None;
+    let mut for_addr: Option<String> = None;
+    let mut exact: Option<Prefix> = None;
+    let mut filt: Option<Filter> = None;
+    let mut filtered = false;
+    let mut export_of: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let w = args[i].as_str();
+        match w {
+            "all" => all = true,
+            "count" => count = true,
+            "primary" => primary = true,
+            "filtered" => filtered = true,
+            "table" => {
+                i += 1;
+                tables.push(args.get(i).cloned().unwrap_or_default())
+            }
+            "protocol" => {
+                i += 1;
+                proto = args.get(i).cloned()
+            }
+            "export" | "exported" => {
+                i += 1;
+                export_of = args.get(i).cloned()
+            }
+            "for" => {
+                i += 1;
+                for_addr = args.get(i).cloned()
+            }
+            "filter" => {
+                i += 1;
+                let n = args.get(i).cloned().unwrap_or_default();
+                match d.cfg.filters.get(&n) {
+                    Some(f) => filt = Some(f.clone()),
+                    None => return Reply::err(8002, format!("unknown filter {n}")),
+                }
+            }
+            "where" => {
+                let rest = line.split_once(" where ").map(|x| x.1).unwrap_or("");
+                match parse_expr(d, rest) {
+                    Ok(e) => filt = Some(Filter::Where(Arc::new(e))),
+                    Err(e) => return Reply::err(9001, e),
+                }
+                break;
+            }
+            s => match s.parse::<Prefix>() {
+                Ok(p) => exact = Some(p),
+                Err(_) => return Reply::err(9001, format!("syntax error, unexpected '{s}'")),
+            },
+        }
+        i += 1;
+    }
+    if tables.is_empty() {
+        tables = vec!["master4".into(), "master6".into()];
+        for (n, _) in &d.cfg.tables {
+            tables.push(n.clone());
+        }
+    }
+    let ph = proto.as_ref().map(|p| d.find(p).into_iter().map(|h| h.id).collect::<Vec<_>>());
+    let exp_h = export_of.as_ref().and_then(|p| d.find(p).into_iter().next());
+    let mut out = Vec::new();
+    let (mut n_routes, mut n_nets) = (0usize, 0usize);
+    for tn in &tables {
+        let Some(t) = d.ctx.tables.get(tn) else {
+            return Reply::err(8001, format!("unknown table {tn}"));
+        };
+        let mut snap = t.snapshot();
+        if filtered {
+            snap = d
+                .protos
+                .iter()
+                .flat_map(|h| h.channels.lock().unwrap().clone())
+                .filter(|c| c.table.name == *tn)
+                .flat_map(|c| c.filtered_routes())
+                .map(|r| (r.net, vec![r]))
+                .collect();
+        }
+        if let Some(fa) = &for_addr {
+            let hit = if let Ok(ip) = fa.parse::<std::net::IpAddr>() {
+                t.lookup(&ip).map(|r| r.net)
+            } else if let Ok(p) = fa.parse::<Prefix>() {
+                snap.iter().filter(|(n, _)| n.contains(&p)).map(|(n, _)| *n).max_by_key(|n| n.len)
+            } else {
+                None
+            };
+            snap.retain(|(n, _)| Some(*n) == hit);
+        }
+        if let Some(p) = exact {
+            snap.retain(|(n, _)| *n == p);
+        }
+        let mut lines = Vec::new();
+        for (_, routes) in snap {
+            let mut first = true;
+            let mut any = false;
+            for (idx, r) in routes.iter().enumerate() {
+                if primary && idx > 0 {
+                    break;
+                }
+                if let Some(ids) = &ph
+                    && !ids.contains(&r.proto_id)
+                {
+                    continue;
+                }
+                let mut r = r.clone();
+                if let Some(h) = exp_h {
+                    if idx > 0 {
+                        break;
+                    }
+                    let chans = h.channels.lock().unwrap().clone();
+                    let Some(ch) = chans.iter().find(|c| c.table.name == *tn) else { break };
+                    match ch.export_net(&r.net, false).into_iter().next() {
+                        Some(x) => r = x,
+                        None => break,
+                    }
+                }
+                if let Some(f) = &filt
+                    && run_filter(f, &mut r, &d.cfg.funcs) == Verdict::Reject
+                {
+                    continue;
+                }
+                n_routes += 1;
+                any = true;
+                if !count {
+                    fmt_route(&r, idx == 0 && !filtered, all, &mut lines, first);
+                }
+                first = false;
+            }
+            if any {
+                n_nets += 1;
+            }
+        }
+        if !lines.is_empty() {
+            out.push(format!("Table {tn}:"));
+            out.extend(lines);
+            out.push(String::new());
+        }
+    }
+    if count {
+        out.push(format!("{n_routes} of {n_routes} routes for {n_nets} networks"));
+    }
+    Reply::ok(out)
+}

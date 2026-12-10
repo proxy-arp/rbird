@@ -1,0 +1,103 @@
+//! Shared BGP listening sockets: incoming TCP connections are dispatched by peer address.
+
+use crate::net::Prefix;
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Mutex, OnceLock};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+
+pub type Incoming = (TcpStream, SocketAddr);
+
+#[derive(Default)]
+struct Registry {
+    /// exact neighbor -> protocol inbox
+    peers: HashMap<(u16, IpAddr), (usize, mpsc::UnboundedSender<Incoming>)>,
+    /// dynamic BGP ranges
+    ranges: Vec<(u16, Prefix, usize, mpsc::UnboundedSender<Incoming>)>,
+    /// running listeners per port
+    listening: HashMap<u16, tokio::task::JoinHandle<()>>,
+}
+
+fn reg() -> &'static Mutex<Registry> {
+    static R: OnceLock<Mutex<Registry>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(Registry::default()))
+}
+
+fn norm(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
+        v4 => v4,
+    }
+}
+
+async fn listen_loop(port: u16) {
+    // Dual-stack: try [::]:port first (accepts v4-mapped on most systems), then 0.0.0.0
+    let mut listeners = Vec::new();
+    for addr in [format!("[::]:{port}"), format!("0.0.0.0:{port}")] {
+        match TcpListener::bind(&addr).await {
+            Ok(l) => listeners.push(l),
+            Err(e) => log::debug!("BGP: cannot bind {addr}: {e}"),
+        }
+    }
+    if listeners.is_empty() {
+        log::error!("BGP: cannot listen on port {port}");
+        return;
+    }
+    log::info!("BGP: listening on port {port}");
+    let (tx, mut rx) = mpsc::unbounded_channel::<Incoming>();
+    for l in listeners {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            loop {
+                match l.accept().await {
+                    Ok(c) => {
+                        if tx.send(c).is_err() {
+                            return;
+                        }
+                    }
+                    Err(e) => log::warn!("BGP: accept error: {e}"),
+                }
+            }
+        });
+    }
+    while let Some((s, peer)) = rx.recv().await {
+        let ip = norm(peer.ip());
+        let target = {
+            let r = reg().lock().unwrap();
+            r.peers
+                .get(&(port, ip))
+                .map(|(_, t)| t.clone())
+                .or_else(|| r.ranges.iter().find(|x| x.0 == port && x.1.contains_ip(&ip)).map(|x| x.3.clone()))
+        };
+        match target {
+            Some(t) => {
+                let _ = t.send((s, peer));
+            }
+            None => log::warn!("BGP: unexpected connect from unknown address {ip} (port {})", peer.port()),
+        }
+    }
+}
+
+/// Register a protocol for incoming connections. Starts the listener if needed.
+pub fn register(port: u16, id: usize, peer: Option<IpAddr>, range: Option<Prefix>) -> mpsc::UnboundedReceiver<Incoming> {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let mut r = reg().lock().unwrap();
+    if let Some(ip) = peer {
+        r.peers.insert((port, norm(ip)), (id, tx.clone()));
+    }
+    if let Some(p) = range {
+        r.ranges.push((port, p, id, tx));
+    }
+    if !r.listening.contains_key(&port) {
+        let h = tokio::spawn(listen_loop(port));
+        r.listening.insert(port, h);
+    }
+    rx
+}
+
+pub fn unregister(id: usize) {
+    let mut r = reg().lock().unwrap();
+    r.peers.retain(|_, v| v.0 != id);
+    r.ranges.retain(|x| x.2 != id);
+}

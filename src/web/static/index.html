@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rbird · BGP control</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2322d3ee'/%3E%3Cstop offset='1' stop-color='%23a855f7'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M8 20c4-8 12-8 16 0' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='12' r='2.5' fill='white'/%3E%3C/svg%3E">
+</head>
+<body>
+<div class="bg"><div class="glow g1"></div><div class="glow g2"></div><div class="grid"></div></div>
+
+<section id="login" class="login hidden">
+  <form id="login-form" class="glass login-card" autocomplete="on">
+    <div class="logo big"><span class="mark"></span><span>r<b>bird</b></span></div>
+    <p class="muted">BGP routing daemon · control panel</p>
+    <label>Username<input id="l-user" name="username" autocomplete="username" required autofocus></label>
+    <label>Password<input id="l-pass" name="password" type="password" autocomplete="current-password" required></label>
+    <button class="btn primary wide" type="submit"><span>Sign in</span></button>
+    <div id="login-err" class="err-msg"></div>
+  </form>
+</section>
+
+<section id="shell" class="shell hidden">
+  <aside class="side glass">
+    <div class="logo"><span class="mark"></span><span>r<b>bird</b></span></div>
+    <nav id="nav">
+      <a data-view="dashboard"><i>◉</i>Dashboard</a>
+      <a data-view="protocols"><i>⇄</i>Protocols</a>
+      <a data-view="routes"><i>⌁</i>Routes</a>
+      <a data-view="config"><i>✎</i>Configuration</a>
+      <a data-view="console"><i>›_</i>Console</a>
+      <a data-view="logs"><i>☰</i>Logs</a>
+      <a data-view="settings"><i>⚙</i>Settings</a>
+    </nav>
+    <div class="side-foot">
+      <div id="who" class="muted small"></div>
+      <button id="logout" class="btn ghost wide">Log out</button>
+    </div>
+  </aside>
+  <main>
+    <header class="top">
+      <h1 id="title">Dashboard</h1>
+      <div class="top-right">
+        <span id="live" class="live"><span class="dot"></span>live</span>
+        <span id="rid" class="chip"></span>
+      </div>
+    </header>
+    <div id="view" class="view"></div>
+  </main>
+</section>
+
+<div id="toasts" class="toasts"></div>
+<script src="/app.js"></script>
+<script src="/views.js"></script>
+</body>
+</html>

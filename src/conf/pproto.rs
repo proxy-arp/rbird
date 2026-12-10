@@ -1,0 +1,298 @@
+//! Protocol / channel parsing.
+
+use super::config::*;
+use super::lexer::Tok;
+use super::parser::{PResult, Parser};
+use crate::net::Afi;
+use std::sync::Arc;
+
+impl Parser {
+    pub fn protocol(&mut self, template: bool) -> PResult<()> {
+        let typ = self.ident()?;
+        let name = match self.peek().clone() {
+            Tok::Ident(n) if n != "from" => {
+                self.next();
+                Some(n)
+            }
+            _ => None,
+        };
+        let base = if self.eat_kw("from") {
+            let t = self.ident()?;
+            Some(self.cfg.templates.get(&t).cloned().ok_or_else(|| format!("unknown template '{t}'"))?)
+        } else {
+            None
+        };
+        let kind = match typ.as_str() {
+            "device" => ProtoKind::Device { scan_time: 60 },
+            "direct" => ProtoKind::Direct { interfaces: vec![] },
+            "kernel" => ProtoKind::Kernel { persist: false, learn: false, scan_time: 60, kernel_table: None },
+            "static" => ProtoKind::Static { routes: vec![], check_link: false, igp_table: None },
+            "bgp" => ProtoKind::Bgp(Box::default()),
+            "pipe" => ProtoKind::Pipe(PipeConf { peer_table: String::new() }),
+            "rpki" | "ospf" | "rip" | "babel" | "bfd" | "radv" | "mrt" | "perf" | "l3vpn" | "aggregator" => {
+                log::warn!("protocol {typ} is not supported, ignored");
+                return self.skip_block();
+            }
+            _ => return self.err(format!("unknown protocol type '{typ}'")),
+        };
+        let n = self.cfg.protocols.iter().filter(|p| p.kind.type_name() == kind.type_name()).count() + 1;
+        let name = name.unwrap_or_else(|| format!("{typ}{n}"));
+        let mut pc = match base {
+            Some(mut b) => {
+                if b.kind.type_name() != kind.type_name() {
+                    return self.err("template type mismatch");
+                }
+                b.name = name.clone();
+                b
+            }
+            None => ProtoConf {
+                name: name.clone(),
+                kind,
+                disabled: false,
+                description: None,
+                debug: false,
+                router_id: None,
+                vrf: None,
+                channels: vec![],
+            },
+        };
+        self.expect_p("{")?;
+        while !self.eat_p("}") {
+            self.proto_option(&mut pc)?;
+        }
+        // Single-channel protocols get an implicit channel
+        if pc.channels.is_empty() {
+            match &pc.kind {
+                ProtoKind::Static { routes, .. } => {
+                    let afi = routes.first().map(|r| r.net.afi()).unwrap_or(Afi::Ipv4);
+                    pc.channels.push(ChannelConf::new(afi));
+                }
+                ProtoKind::Pipe(_) => pc.channels.push(ChannelConf::new(Afi::Ipv4)),
+                _ => {}
+            }
+        }
+        if template {
+            self.cfg.templates.insert(name, pc);
+        } else {
+            if self.cfg.protocols.iter().any(|p| p.name == pc.name) {
+                return self.err(format!("duplicate protocol name '{}'", pc.name));
+            }
+            self.cfg.protocols.push(pc);
+        }
+        Ok(())
+    }
+
+    fn proto_option(&mut self, pc: &mut ProtoConf) -> PResult<()> {
+        let kw = match self.peek().clone() {
+            Tok::Ident(k) => k,
+            t => return self.err(format!("option expected, found {t:?}")),
+        };
+        match kw.as_str() {
+            "disabled" => {
+                self.next();
+                pc.disabled = self.bool_opt()?;
+                return self.end();
+            }
+            "description" => {
+                self.next();
+                pc.description = Some(self.string()?);
+                return self.end();
+            }
+            "debug" => {
+                self.next();
+                pc.debug = !self.eat_kw("off");
+                return self.skip_stmt();
+            }
+            "router" => {
+                self.next();
+                self.expect_kw("id")?;
+                pc.router_id = Some(self.quad()?);
+                return self.end();
+            }
+            "vrf" => {
+                self.next();
+                pc.vrf = Some(if self.eat_kw("default") { "default".into() } else { self.string()? });
+                return self.end();
+            }
+            "ipv4" | "ipv6" => {
+                self.next();
+                let afi = if kw == "ipv4" { Afi::Ipv4 } else { Afi::Ipv6 };
+                // ipv4 multicast / ipv4 mpls etc. not supported
+                if matches!(self.peek(), Tok::Ident(s) if s == "multicast" || s == "mpls" || s == "vpn") {
+                    log::warn!("{kw} sub-family ignored");
+                    return self.skip_stmt();
+                }
+                let pos = pc.channels.iter().position(|c| c.afi == afi);
+                let mut ch = match pos {
+                    Some(i) => pc.channels.remove(i),
+                    None => ChannelConf::new(afi),
+                };
+                if self.eat_p("{") {
+                    while !self.eat_p("}") {
+                        self.channel_option(&mut ch)?;
+                    }
+                }
+                self.eat_p(";");
+                pc.channels.push(ch);
+                return Ok(());
+            }
+            _ => {}
+        }
+        match &mut pc.kind {
+            ProtoKind::Bgp(b) => {
+                let mut b2 = (**b).clone();
+                let r = self.bgp_option(&mut b2);
+                **b = b2;
+                r
+            }
+            ProtoKind::Static { routes, check_link, igp_table } => {
+                self.next();
+                match kw.as_str() {
+                    "route" => routes.push(self.static_route()?),
+                    "check" => {
+                        self.expect_kw("link")?;
+                        *check_link = self.bool_opt()?;
+                        self.end()?;
+                    }
+                    "igp" => {
+                        self.expect_kw("table")?;
+                        *igp_table = Some(self.ident()?);
+                        self.end()?;
+                    }
+                    _ => return self.err(format!("unknown static option '{kw}'")),
+                }
+                Ok(())
+            }
+            ProtoKind::Kernel { persist, learn, scan_time, kernel_table } => {
+                self.next();
+                match kw.as_str() {
+                    "persist" => *persist = self.bool_opt()?,
+                    "learn" => *learn = self.bool_opt()?,
+                    "scan" => {
+                        self.expect_kw("time")?;
+                        *scan_time = self.time()?
+                    }
+                    "kernel" => {
+                        self.expect_kw("table")?;
+                        *kernel_table = Some(self.u32()?)
+                    }
+                    _ => return self.skip_stmt(),
+                }
+                self.end()
+            }
+            ProtoKind::Device { scan_time } => {
+                self.next();
+                if kw == "scan" {
+                    self.expect_kw("time")?;
+                    *scan_time = self.time()?;
+                    return self.end();
+                }
+                self.skip_stmt()
+            }
+            ProtoKind::Direct { interfaces } => {
+                self.next();
+                if kw == "interface" {
+                    loop {
+                        interfaces.push(self.string()?);
+                        if !self.eat_p(",") {
+                            break;
+                        }
+                    }
+                    return self.end();
+                }
+                self.skip_stmt()
+            }
+            ProtoKind::Pipe(pp) => {
+                if kw == "peer" {
+                    self.next();
+                    self.expect_kw("table")?;
+                    pp.peer_table = self.ident()?;
+                    return self.end();
+                }
+                if pc.channels.is_empty() {
+                    pc.channels.push(ChannelConf::new(Afi::Ipv4));
+                }
+                let ch = pc.channels.last_mut().unwrap();
+                self.channel_option(ch)?;
+                if let Some(a) = self.cfg.table_afi(&ch.table) {
+                    ch.afi = a;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub fn limit(&mut self) -> PResult<Option<Limit>> {
+        if self.eat_kw("off") {
+            return Ok(None);
+        }
+        let max = self.u32()?;
+        let mut action = LimitAction::Disable;
+        if self.eat_kw("action") {
+            action = match self.ident()?.as_str() {
+                "warn" => LimitAction::Warn,
+                "block" => LimitAction::Block,
+                "restart" => LimitAction::Restart,
+                "disable" => LimitAction::Disable,
+                a => return self.err(format!("bad limit action {a}")),
+            };
+        }
+        Ok(Some(Limit { max, action }))
+    }
+
+    fn static_route(&mut self) -> PResult<StaticRoute> {
+        let net = self.prefix()?;
+        let dest = if self.eat_kw("via") {
+            if let Tok::Str(_) = self.peek() {
+                StaticDest::Iface(self.string()?)
+            } else {
+                let mut hops = Vec::new();
+                loop {
+                    let gw = self.ip()?;
+                    let mut iface = None;
+                    let mut weight = 1;
+                    if self.eat_p("%") {
+                        iface = Some(match self.next() {
+                            Tok::Ident(s) | Tok::Str(s) => s,
+                            t => return self.err(format!("interface expected, found {t:?}")),
+                        });
+                    }
+                    loop {
+                        if self.eat_kw("weight") {
+                            weight = self.u32()?;
+                        } else if self.eat_kw("bfd") || self.eat_kw("onlink") {
+                            self.bool_opt()?;
+                        } else {
+                            break;
+                        }
+                    }
+                    hops.push((gw, iface, weight));
+                    if !self.eat_kw("via") {
+                        break;
+                    }
+                }
+                StaticDest::Via(hops)
+            }
+        } else if self.eat_kw("recursive") {
+            StaticDest::Recursive(self.ip()?)
+        } else if self.eat_kw("blackhole") || self.eat_kw("drop") {
+            StaticDest::Blackhole
+        } else if self.eat_kw("unreachable") {
+            StaticDest::Unreachable
+        } else if self.eat_kw("prohibit") {
+            StaticDest::Prohibit
+        } else {
+            return self.err("route destination expected");
+        };
+        let attrs = if self.is_p("{") {
+            self.locals.push(Vec::new());
+            let b = self.block();
+            self.locals.pop();
+            Some(Arc::new(b?))
+        } else {
+            None
+        };
+        self.end()?;
+        Ok(StaticRoute { net, dest, attrs })
+    }
+}
