@@ -192,6 +192,13 @@ pub async fn handle(d: &Shared, line: &str) -> Reply {
             Reply::err(9001, "syntax error, unexpected show argument")
         };
     }
+    if is(a(0), "mrt") {
+        if !is(a(1), "dump") {
+            return Reply::err(9001, "syntax error, unexpected mrt argument");
+        }
+        let dm = d.lock().await;
+        return show::mrt_dump(&dm, line, &w[2..]);
+    }
     let target = || w.get(1).cloned().unwrap_or_default();
     let simple = |cmd: Cmd, code: u16, verb: &'static str| async move {
         let dm = d.lock().await;

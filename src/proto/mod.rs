@@ -141,7 +141,7 @@ pub fn default_pref(k: &ProtoKind) -> u32 {
         ProtoKind::Static { .. } => 200,
         ProtoKind::Kernel { .. } => 10,
         ProtoKind::Bgp(_) => 100,
-        ProtoKind::Pipe(_) | ProtoKind::Rpki(_) | ProtoKind::Bfd(_) => 0,
+        ProtoKind::Pipe(_) | ProtoKind::Rpki(_) | ProtoKind::Bfd(_) | ProtoKind::Mrt(_) => 0,
     }
 }
 
@@ -156,6 +156,7 @@ pub fn spawn(id: usize, conf: ProtoConf, ctx: Ctx) -> Handle {
         ProtoKind::Pipe(_) => tokio::spawn(pipe::run(env)),
         ProtoKind::Rpki(_) => tokio::spawn(crate::rpki::rtr::run(env)),
         ProtoKind::Bfd(_) => tokio::spawn(crate::bfd::proto::run(env)),
+        ProtoKind::Mrt(_) => tokio::spawn(crate::mrt::proto::run(env)),
         ProtoKind::Kernel { .. } => tokio::spawn(kernel::run(env)),
         _ => tokio::spawn(iface::run(env)),
     };

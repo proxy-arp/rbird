@@ -31,7 +31,8 @@ impl Parser {
             "pipe" => ProtoKind::Pipe(PipeConf { peer_table: String::new() }),
             "rpki" => ProtoKind::Rpki(Box::default()),
             "bfd" => ProtoKind::Bfd(Box::default()),
-            "ospf" | "rip" | "babel" | "radv" | "mrt" | "perf" | "l3vpn" | "aggregator" => {
+            "mrt" => ProtoKind::Mrt(Box::default()),
+            "ospf" | "rip" | "babel" | "radv" | "perf" | "l3vpn" | "aggregator" => {
                 log::warn!("protocol {typ} is not supported, ignored");
                 return self.skip_block();
             }
@@ -141,6 +142,12 @@ impl Parser {
             _ => {}
         }
         match &mut pc.kind {
+            ProtoKind::Mrt(m) => {
+                let mut m2 = (**m).clone();
+                let res = self.mrt_option(&mut m2);
+                **m = m2;
+                res
+            }
             ProtoKind::Bfd(b) => {
                 let mut b2 = (**b).clone();
                 let res = self.bfd_option(&mut b2);
@@ -415,6 +422,31 @@ impl Parser {
         }
         self.eat_p(";");
         Ok(())
+    }
+
+    fn mrt_option(&mut self, m: &mut MrtConf) -> PResult<()> {
+        if self.is_kw("filter") || self.is_kw("where") {
+            m.filter = self.filter_spec()?;
+            return self.end();
+        }
+        let kw = self.ident()?;
+        match kw.as_str() {
+            "table" => {
+                m.table = match self.peek() {
+                    Tok::Str(_) => self.string()?,
+                    _ => self.ident()?,
+                }
+            }
+            "filename" => m.filename = self.string()?,
+            "period" => m.period = self.u32()?,
+            "always" => {
+                self.expect_kw("add")?;
+                self.expect_kw("path")?;
+                m.always_add_path = self.bool_opt()?;
+            }
+            _ => return self.err(format!("unknown mrt option '{kw}'")),
+        }
+        self.end()
     }
 
     fn bfd_option(&mut self, b: &mut BfdConf) -> PResult<()> {

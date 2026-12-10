@@ -465,3 +465,46 @@ pub fn bfd() -> Reply {
     }
     r
 }
+
+/// `mrt dump [table NAME|"PATTERN"] to "FILE" [filter NAME | where EXPR]`
+pub fn mrt_dump(d: &Daemon, line: &str, args: &[String]) -> Reply {
+    let (mut table, mut file, mut filt) = ("master4".to_string(), None, Filter::AcceptAll);
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "table" => {
+                i += 1;
+                table = args.get(i).map(|s| s.trim_matches('"').to_string()).unwrap_or_default();
+            }
+            "to" => {
+                i += 1;
+                file = args.get(i).map(|s| s.trim_matches('"').to_string());
+            }
+            "filter" => {
+                i += 1;
+                let n = args.get(i).cloned().unwrap_or_default();
+                match d.cfg.filters.get(&n) {
+                    Some(f) => filt = f.clone(),
+                    None => return Reply::err(8002, format!("unknown filter {n}")),
+                }
+            }
+            "where" => {
+                let rest = line.split_once(" where ").map(|x| x.1).unwrap_or("");
+                match parse_expr(d, rest) {
+                    Ok(e) => filt = Filter::Where(Arc::new(e)),
+                    Err(e) => return Reply::err(9001, e),
+                }
+                break;
+            }
+            s => return Reply::err(9001, format!("syntax error, unexpected '{s}'")),
+        }
+        i += 1;
+    }
+    let Some(file) = file.filter(|f| !f.is_empty()) else {
+        return Reply::err(8002, "File name not specified");
+    };
+    match crate::mrt::proto::dump_tables(&d.ctx, &table, &file, &filt, &d.cfg.funcs, false) {
+        Ok(lines) => Reply::with(0, lines),
+        Err(e) => Reply::err(8002, e),
+    }
+}

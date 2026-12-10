@@ -306,6 +306,25 @@ pub enum ProtoKind {
     Pipe(PipeConf),
     Rpki(Box<RpkiConf>),
     Bfd(Box<BfdConf>),
+    Mrt(Box<MrtConf>),
+}
+
+/// `protocol mrt`: periodic TABLE_DUMP_V2 dumps.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MrtConf {
+    /// Table name or glob pattern
+    pub table: String,
+    pub filter: crate::filter::Filter,
+    pub filename: String,
+    /// Seconds between dumps; 0 = only on `mrt dump`
+    pub period: u32,
+    pub always_add_path: bool,
+}
+
+impl Default for MrtConf {
+    fn default() -> Self {
+        MrtConf { table: "master4".into(), filter: crate::filter::Filter::AcceptAll, filename: String::new(), period: 0, always_add_path: false }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -356,6 +375,7 @@ impl ProtoKind {
             ProtoKind::Pipe(_) => "Pipe",
             ProtoKind::Rpki(_) => "RPKI",
             ProtoKind::Bfd(_) => "BFD",
+            ProtoKind::Mrt(_) => "MRT",
         }
     }
 }
