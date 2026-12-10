@@ -117,6 +117,15 @@ pub(super) async fn established(
             }
         });
     }
+    // BFD: drop the session when the BFD session goes from Up to Down
+    let mut bfd_req = c.bfd.then(|| {
+        if !crate::bfd::is_configured() {
+            log::warn!("{}: `bfd on` but no `protocol bfd` configured; using default BFD timers", s.env.conf.name);
+            crate::bfd::configure(Default::default(), Default::default(), None);
+        }
+        crate::bfd::request(crate::bfd::Key { peer, local: c.local_ip, multihop: c.multihop.is_some() }, &s.env.conf.name.clone())
+    });
+    let mut bfd_was_up = false;
     let mut ka_timer = tokio::time::interval(ka);
     ka_timer.tick().await;
     let mut synced = false;
@@ -233,6 +242,17 @@ pub(super) async fn established(
                 log::debug!("{}: rejecting colliding connection from {from}", s.env.conf.name);
                 let b = Message::Notification(Notification { code: 6, subcode: 7, data: vec![] }).encode(&Ctx::default());
                 tokio::spawn(async move { use tokio::io::AsyncWriteExt; let _ = sock.write_all(&b).await; });
+            }
+            r = async { bfd_req.as_mut().unwrap().state.changed().await }, if bfd_req.is_some() => {
+                if r.is_err() { bfd_req = None; continue; }
+                let st = *bfd_req.as_ref().unwrap().state.borrow();
+                if st == crate::bfd::packet::BState::Up {
+                    bfd_was_up = true;
+                } else if bfd_was_up {
+                    let e = ProtoError::new(6, 10, "BFD session down");
+                    s.notify(&e).await;
+                    break 'main err_end("BFD session down".into(), false, c.bfd_graceful);
+                }
             }
             cmd = crate::proto::next_cmd(&mut s.env.cmd) => match cmd {
                 Cmd::Reload(imp_r, exp_r) => {

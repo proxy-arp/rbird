@@ -184,6 +184,8 @@ pub async fn handle(d: &Shared, line: &str) -> Reply {
             show::symbols(&dm)
         } else if is(a(1), "interfaces") {
             show::interfaces(&dm)
+        } else if is(a(1), "bfd") {
+            show::bfd()
         } else if is(a(1), "memory") {
             show::memory(&dm)
         } else {

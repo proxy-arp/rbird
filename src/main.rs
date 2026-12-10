@@ -2,6 +2,7 @@
 
 mod attrs;
 mod auth;
+mod bfd;
 mod bgp;
 mod cli;
 mod conf;

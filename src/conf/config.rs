@@ -193,6 +193,8 @@ pub struct BgpConf {
     pub ttl_security: bool,
     pub check_link: bool,
     pub bfd: bool,
+    /// `bfd graceful`: BFD down triggers graceful restart instead of a hard reset
+    pub bfd_graceful: bool,
     pub local_role: Option<u8>,
     pub require_roles: bool,
     pub strict_bind: bool,
@@ -260,6 +262,7 @@ impl Default for BgpConf {
             ttl_security: false,
             check_link: false,
             bfd: false,
+            bfd_graceful: false,
             local_role: None,
             require_roles: false,
             strict_bind: false,
@@ -302,6 +305,25 @@ pub enum ProtoKind {
     Bgp(Box<BgpConf>),
     Pipe(PipeConf),
     Rpki(Box<RpkiConf>),
+    Bfd(Box<BfdConf>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BfdNeighbor {
+    pub peer: IpAddr,
+    pub local: Option<IpAddr>,
+    pub iface: Option<String>,
+    pub multihop: bool,
+}
+
+/// `protocol bfd`
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct BfdConf {
+    pub single: crate::bfd::Opts,
+    pub multi: crate::bfd::Opts,
+    pub neighbors: Vec<BfdNeighbor>,
+    /// rbird extension: bind BFD sockets to one address (`listen address X;`)
+    pub listen: Option<IpAddr>,
 }
 
 /// `protocol rpki`: RTR cache connection feeding ROA tables.
@@ -333,6 +355,7 @@ impl ProtoKind {
             ProtoKind::Bgp(_) => "BGP",
             ProtoKind::Pipe(_) => "Pipe",
             ProtoKind::Rpki(_) => "RPKI",
+            ProtoKind::Bfd(_) => "BFD",
         }
     }
 }

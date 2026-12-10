@@ -20,5 +20,6 @@ jobs:
       - run: cargo build --release
       - run: sudo bash test/linux/run.sh
       - run: bash test/rpki_e2e.sh
+      - run: bash test/bfd_e2e.sh
       - if: always()
         run: sudo tail -n 60 /tmp/rbird-it/*.log || true

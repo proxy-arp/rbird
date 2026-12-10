@@ -124,6 +124,20 @@ impl Parser {
         Ok(n)
     }
 
+    /// Time in microseconds; default unit seconds (BIRD: "20 ms", "1 s", "500 us").
+    pub fn time_us(&mut self) -> PResult<u32> {
+        let n = self.u32()? as u64;
+        let us = if self.eat_kw("ms") {
+            n * 1000
+        } else if self.eat_kw("us") {
+            n
+        } else {
+            self.eat_kw("s");
+            n * 1_000_000
+        };
+        u32::try_from(us).or_else(|_| self.err("time out of range"))
+    }
+
     pub fn ip(&mut self) -> PResult<IpAddr> {
         match self.next() {
             Tok::Ip(ip) => Ok(ip),

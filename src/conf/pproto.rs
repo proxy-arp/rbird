@@ -30,7 +30,8 @@ impl Parser {
             "bgp" => ProtoKind::Bgp(Box::default()),
             "pipe" => ProtoKind::Pipe(PipeConf { peer_table: String::new() }),
             "rpki" => ProtoKind::Rpki(Box::default()),
-            "ospf" | "rip" | "babel" | "bfd" | "radv" | "mrt" | "perf" | "l3vpn" | "aggregator" => {
+            "bfd" => ProtoKind::Bfd(Box::default()),
+            "ospf" | "rip" | "babel" | "radv" | "mrt" | "perf" | "l3vpn" | "aggregator" => {
                 log::warn!("protocol {typ} is not supported, ignored");
                 return self.skip_block();
             }
@@ -140,6 +141,12 @@ impl Parser {
             _ => {}
         }
         match &mut pc.kind {
+            ProtoKind::Bfd(b) => {
+                let mut b2 = (**b).clone();
+                let res = self.bfd_option(&mut b2);
+                **b = b2;
+                res
+            }
             ProtoKind::Rpki(r) => {
                 let mut r2 = (**r).clone();
                 let res = self.rpki_option(&mut r2);
@@ -371,5 +378,90 @@ impl Parser {
             _ => return self.err(format!("unknown rpki option '{kw}'")),
         }
         self.end()
+    }
+
+    /// `{ min rx interval 20 ms; min tx interval 50 ms; idle tx interval 1 s; multiplier 3; passive on; }`
+    fn bfd_opts(&mut self, o: &mut crate::bfd::Opts) -> PResult<()> {
+        self.expect_p("{")?;
+        while !self.eat_p("}") {
+            let k = self.ident()?;
+            match k.as_str() {
+                "min" | "idle" => {
+                    let dir = self.ident()?;
+                    self.expect_kw("interval")?;
+                    let t = self.time_us()?.max(1000);
+                    match (k.as_str(), dir.as_str()) {
+                        ("min", "rx") => o.min_rx = t,
+                        ("min", "tx") => o.min_tx = t,
+                        ("idle", "tx") => o.idle_tx = t,
+                        _ => return self.err(format!("unknown bfd option '{k} {dir}'")),
+                    }
+                }
+                "interval" => {
+                    let t = self.time_us()?.max(1000);
+                    o.min_rx = t;
+                    o.min_tx = t;
+                }
+                "multiplier" => o.mult = self.u32()?.clamp(1, 255) as u8,
+                "passive" => o.passive = self.bool_opt()?,
+                "authentication" | "password" => {
+                    log::warn!("BFD authentication is not supported yet; ignored");
+                    self.skip_stmt()?;
+                    continue;
+                }
+                _ => return self.err(format!("unknown bfd option '{k}'")),
+            }
+            self.end()?;
+        }
+        self.eat_p(";");
+        Ok(())
+    }
+
+    fn bfd_option(&mut self, b: &mut BfdConf) -> PResult<()> {
+        let kw = self.ident()?;
+        match kw.as_str() {
+            "interface" => {
+                // interface patterns share one option set for single-hop sessions
+                loop {
+                    self.string()?;
+                    if !self.eat_p(",") {
+                        break;
+                    }
+                }
+                let mut o = b.single;
+                self.bfd_opts(&mut o)?;
+                b.single = o;
+                Ok(())
+            }
+            "multihop" => {
+                let mut o = b.multi;
+                self.bfd_opts(&mut o)?;
+                b.multi = o;
+                Ok(())
+            }
+            "neighbor" => {
+                let mut n = BfdNeighbor { peer: self.ip()?, local: None, iface: None, multihop: false };
+                loop {
+                    if self.eat_kw("dev") {
+                        n.iface = Some(self.string()?);
+                    } else if self.eat_kw("local") {
+                        n.local = Some(self.ip()?);
+                    } else if self.eat_kw("multihop") {
+                        n.multihop = self.bool_opt()?;
+                    } else {
+                        break;
+                    }
+                }
+                b.neighbors.push(n);
+                self.end()
+            }
+            "listen" => {
+                self.expect_kw("address")?;
+                b.listen = Some(self.ip()?);
+                self.end()
+            }
+            "accept" | "strict" | "zero" => self.skip_stmt(),
+            _ => self.err(format!("unknown bfd option '{kw}'")),
+        }
     }
 }

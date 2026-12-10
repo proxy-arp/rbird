@@ -438,3 +438,30 @@ pub fn route(d: &Daemon, line: &str, args: &[String]) -> Reply {
     }
     Reply::with(1007, out)
 }
+
+/// `show bfd sessions`
+pub fn bfd() -> Reply {
+    let mut r = Reply::with(0, vec![]);
+    r.push(1020, format!("{:<25} {:<10} {:<10} {:<12} {:>8} {:>8}", "IP address", "Interface", "State", "Since", "Interval", "Timeout"));
+    for (k, i) in crate::bfd::sessions() {
+        let state = if i.state == crate::bfd::packet::BState::Down && i.diag != 0 {
+            format!("Down ({})", crate::bfd::packet::diag_name(i.diag))
+        } else {
+            i.state.name().to_string()
+        };
+        r.push(
+            1020,
+            format!(
+                "{:<25} {:<10} {:<10} {:<12} {:>8.3} {:>8.3}{}",
+                k.peer,
+                if k.multihop { "multihop" } else { "---" },
+                state,
+                fmt_since(i.since),
+                i.tx_us as f64 / 1e6,
+                i.detect_us as f64 / 1e6,
+                if i.owners.is_empty() { String::new() } else { format!("  [{}]", i.owners.join(", ")) }
+            ),
+        );
+    }
+    r
+}

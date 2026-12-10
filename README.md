@@ -51,6 +51,9 @@ For scripted setups, set `RBIRD_WEB_PASSWORD` (plus optionally `RBIRD_WEB_USER` 
 - **RPKI**: `roa4 table r4;`, `protocol rpki { roa4 { table r4; }; remote "rtr.example" port 323; }` with an RTR v1 client
   that falls back to v0, `roa_check(r4, net, bgp_path.last)` and `roa_check(r4)`, and `ROA_VALID/INVALID/UNKNOWN`.
   When ROAs change, imports are re-validated automatically (`rpki reload`, on by default). `show route table r4` lists ROAs.
+- **BFD** (RFC 5880/5881/5883): `protocol bfd { interface "*" { min rx interval 20 ms; min tx interval 50 ms; multiplier 3; }; multihop { ... }; neighbor 192.0.2.1; }`
+  and `bfd on|graceful` in BGP. Sessions use jittered transmission, slow timers until Up and a Poll/Final sequence.
+  A BFD failure drops BGP in milliseconds (Cease / "BFD session down"). Run `show bfd sessions` to see them.
 - **Kernel** (Linux netlink): exports best routes to any kernel table (`kernel table N`, `metric`) as `proto bird`.
   It rescans periodically and repairs drift, can learn foreign routes (`learn`), and removes its routes on shutdown unless `persist`.
 - **Device / Direct** (Linux netlink): interface tracking; connected networks for interfaces matching `interface "eth*", "-lo"`.
@@ -73,5 +76,5 @@ For scripted setups, set `RBIRD_WEB_PASSWORD` (plus optionally `RBIRD_WEB_USER` 
 
 ## Not implemented yet
 
-OSPF, RIP, Babel, BFD, RAdv, MRT dumps, Flowspec, L3VPN/MPLS, RPKI over SSH, and the BGP graceful restart
-*sender* side. These protocol blocks are currently skipped with a warning. See `ROADMAP.md`.
+OSPF, RIP, Babel, RAdv, MRT dumps, Flowspec, L3VPN/MPLS, RPKI over SSH, and the BGP graceful restart
+*sender* side, BFD authentication. These protocol blocks are currently skipped with a warning. See `ROADMAP.md`.

@@ -108,7 +108,9 @@ impl Parser {
                 b.check_link = self.bool_opt()?;
             }
             "bfd" => {
-                b.bfd = !self.eat_kw("off");
+                b.bfd_graceful = self.eat_kw("graceful");
+                b.bfd = b.bfd_graceful || !self.eat_kw("off");
+                self.eat_kw("on");
                 if !self.is_p(";") {
                     return self.skip_stmt();
                 }
