@@ -5,7 +5,7 @@ set -u
 cd "$(dirname "$0")/.."
 R=./target/release/rbird
 D=$(mktemp -d)
-fail() { echo "FAIL: $*"; cat $D/*.log; exit 1; }
+fail() { echo "FAIL: $*"; for s in 3291 3292; do $R birdc -s 127.0.0.1:$s show protocols all peer; $R birdc -s 127.0.0.1:$s show bfd sessions; done; ss -tanp 2>/dev/null | grep -E "1137[12]"; ss -uanp 2>/dev/null | grep -E ":378[45]"; cat $D/*.log; exit 1; }
 $R -c test/bfd1.conf -s 127.0.0.1:3291 > $D/1.log 2>&1 & P1=$!
 $R -c test/bfd2.conf -s 127.0.0.1:3292 > $D/2.log 2>&1 & P2=$!
 trap 'kill -CONT $P2 2>/dev/null; kill $P1 $P2 2>/dev/null' EXIT

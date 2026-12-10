@@ -18,7 +18,7 @@ BD ip -6 addr show dev vbd | grep -A1 "2001:db8:50:0:" | grep -Eq "valid_lft (7[
 echo "OK: SLAAC address with configured lifetimes"
 BD ip -6 route show 2001:db8:66::/48 | grep -q "via fe80::.*proto ra.*pref high" || fail "RFC 4191 route not installed"
 echo "OK: propagated route (RFC 4191) installed"
-BD ip link show vbd | grep -q "mtu 1400" || fail "link MTU option not applied"
+[ "$(BD sysctl -n net.ipv6.conf.vbd.mtu)" = 1400 ] || fail "MTU option not applied (IPv6 MTU is $(BD sysctl -n net.ipv6.conf.vbd.mtu))"
 echo "OK: MTU option"
 out=$(BD rdisc6 -1 -w 3000 vbd 2>&1)
 echo "$out"
