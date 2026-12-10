@@ -312,6 +312,7 @@ pub enum ProtoKind {
     Mrt(Box<MrtConf>),
     Rip(Box<RipConf>),
     Radv(Box<RadvConf>),
+    Babel(Box<BabelConf>),
 }
 
 /// `protocol rip [ng]`
@@ -365,6 +366,54 @@ impl Default for RipIfConf {
             port: None,
             auth: Default::default(),
         }
+    }
+}
+
+/// `protocol babel`
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct BabelConf {
+    pub ifaces: Vec<BabelIfConf>,
+    pub randomize_router_id: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BabelIfConf {
+    pub patterns: Vec<String>,
+    pub wireless: bool,
+    pub rxcost: Option<u16>,
+    pub limit: u8,
+    /// milliseconds
+    pub hello_interval: u32,
+    pub update_interval: Option<u32>,
+    pub port: u16,
+    pub check_link: bool,
+    pub next_hop_v4: Option<std::net::Ipv4Addr>,
+    pub extended_next_hop: bool,
+}
+
+impl Default for BabelIfConf {
+    fn default() -> Self {
+        BabelIfConf {
+            patterns: vec![],
+            wireless: false,
+            rxcost: None,
+            limit: 16,
+            hello_interval: 4000,
+            update_interval: None,
+            port: 6696,
+            check_link: true,
+            next_hop_v4: None,
+            extended_next_hop: true,
+        }
+    }
+}
+
+impl BabelIfConf {
+    pub fn rxcost(&self) -> u16 {
+        self.rxcost.unwrap_or(if self.wireless { 256 } else { 96 })
+    }
+    pub fn update_ms(&self) -> u32 {
+        self.update_interval.unwrap_or(4 * self.hello_interval)
     }
 }
 
@@ -546,6 +595,7 @@ impl ProtoKind {
             ProtoKind::Mrt(_) => "MRT",
             ProtoKind::Rip(_) => "RIP",
             ProtoKind::Radv(_) => "RAdv",
+            ProtoKind::Babel(_) => "Babel",
         }
     }
 }

@@ -2,6 +2,7 @@
 
 mod attrs;
 mod auth;
+mod babel;
 mod bfd;
 mod mrt;
 mod gr;

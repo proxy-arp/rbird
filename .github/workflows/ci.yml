@@ -26,5 +26,6 @@ jobs:
       - run: sudo apt-get install -y -q bird2 ndisc6 && bird --version
       - run: sudo bash test/igp/rip.sh
       - run: sudo bash test/igp/radv.sh
+      - run: sudo bash test/igp/babel.sh
       - if: always()
         run: sudo tail -n 60 /tmp/rbird-it/*.log /tmp/rbird-igp/*.log || true
