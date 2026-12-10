@@ -45,11 +45,14 @@ mod imp {
         if r != 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
     }
 
-    fn setup(s: &Socket, o: &SockOpts) -> io::Result<()> {
+    fn setup(s: &Socket, o: &SockOpts, raw: bool) -> io::Result<()> {
         s.bind_device(Some(o.ifname.as_bytes()))?;
         s.set_nonblocking(true)?;
         if o.v6 {
-            s.set_only_v6(true)?;
+            // IPV6_V6ONLY is EINVAL on raw sockets (inet_num is already the protocol)
+            if !raw {
+                s.set_only_v6(true)?;
+            }
             s.set_multicast_if_v6(o.ifindex)?;
             s.set_multicast_loop_v6(false)?;
             s.set_multicast_hops_v6(o.ttl)?;
@@ -86,7 +89,7 @@ mod imp {
         let s = Socket::new(dom, Type::DGRAM, Some(Protocol::UDP))?;
         s.set_reuse_address(true)?;
         s.set_reuse_port(true)?;
-        setup(&s, o)?;
+        setup(&s, o, false)?;
         let any: SocketAddr = if o.v6 { format!("[::]:{port}").parse().unwrap() } else { format!("0.0.0.0:{port}").parse().unwrap() };
         s.bind(&any.into())?;
         tokio::net::UdpSocket::from_std(s.into())
@@ -102,7 +105,7 @@ mod imp {
         pub fn new(o: &SockOpts, proto: i32, v6_checksum_offset: Option<i32>) -> io::Result<Raw> {
             let dom = if o.v6 { Domain::IPV6 } else { Domain::IPV4 };
             let s = Socket::new(dom, Type::RAW, Some(Protocol::from(proto)))?;
-            setup(&s, o)?;
+            setup(&s, o, true)?;
             if let (true, Some(off)) = (o.v6, v6_checksum_offset) {
                 // kernel computes/verifies the pseudo-header checksum (OSPFv3)
                 let v: libc::c_int = off;
