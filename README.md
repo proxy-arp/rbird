@@ -1,40 +1,77 @@
-# rustbird (rbird) — BIRD-style BGP daemon in Rust
+# rbird — a BIRD-compatible routing daemon in Rust
 
-Rewrite of the BIRD routing daemon's BGP part: BIRD 2.x config syntax, filter language and birdc-style CLI.
+rbird speaks BIRD's configuration language, filter language and control protocol, so existing
+`bird.conf` files and `birdc` habits carry over. It's written in safe, async Rust and adds a built-in
+web UI, dynamic BGP, RPKI and Linux kernel integration on top.
 
-## Build / run
+## Install / build
 
 ```sh
-. ./env.sh                      # PATH for cargo + mingw (Windows GNU toolchain)
 cargo build --release
-./target/release/rbird -p -c bird.conf           # check config
-./target/release/rbird -c bird.conf -s 127.0.0.1:3179
-./target/release/rbird birdc -s 127.0.0.1:3179   # interactive client
-./target/release/rbird birdc show route all      # one-shot command
+sudo install -m755 target/release/rbird /usr/local/sbin/rbird
 ```
 
-Example: `test/a.conf` + `test/b.conf` are two instances that peer over localhost;
-`test/dyn.conf` + `test/p2.conf`/`test/p3.conf` test dynamic BGP (instances peer01, peer02, ...).
+On Windows (development only) run `. ./env.sh` first to put cargo + MinGW on `PATH`.
 
-## What it does
+## Run
 
-- **BGP-4**: FSM, OPEN/KEEPALIVE/UPDATE/NOTIFICATION/ROUTE-REFRESH, IPv4 + IPv6 (MP-BGP), 4-byte ASN (AS4_PATH merge),
-  ADD-PATH rx/tx, extended messages, extended next hop, enhanced route refresh, graceful restart (receiver side, Hard Reset),
-  LLGR capability, hostname, BGP roles + OTC (RFC 9234), RFC 7606 treat-as-withdraw, route reflection (originator/cluster list),
-  confederations, dynamic BGP (`neighbor range`, `dynamic name [digits]` � one spawned instance per peer), rs client, AS loop detection, `allow local as`, `enforce first as`, next hop self/keep/address,
-  import/receive/export limits (warn/block/restart/disable), error wait backoff, passive, multihop, collision handling.
-- **Tables**: master4/master6 + extra tables, BIRD best-path selection (preference, local_pref, AS path, origin, MED, eBGP>iBGP,
-  IGP metric, router id, cluster list, peer address).
-- **Protocols**: bgp, static (via/ECMP/recursive/blackhole/unreachable/prohibit + per-route attributes), pipe, device, direct, kernel*.
-- **Filters**: full BIRD-style language — `filter`, `function` (params, return, recursion), `define`, if/else, case, for,
-  sets (`[10.0.0.0/8+, (65000,*), 1..5]`), path masks `[= * 65000 ? =]`, communities / ext / large, methods (`.len`, `.first`,
-  `.add`, `.delete`, `.filter`, `.prepend`, ...), `defined()`, `unset()`, print.
-- **CLI**: `show status|protocols [all]|route [all|for|table|protocol|where|filter|export|filtered|count|primary]|symbols|memory`,
-  `enable|disable|restart`, `reload [in|out]`, `configure [soft|check]`, `eval`, `down`.
+```sh
+rbird -p -c /etc/rbird.conf          # check the configuration and exit
+sudo rbird -c /etc/rbird.conf        # start (control socket /run/rbird.ctl)
+rbird birdc                          # interactive client (birdc-compatible)
+rbird birdc show protocols all       # one-shot command; exit status 1 on error
+```
 
-## Platform limitations (Windows)
+Signals: `SIGTERM`/`SIGINT` shut down cleanly (kernel routes are removed unless `persist`),
+`SIGHUP` reloads the configuration like `birdc configure`.
 
-- `kernel` does not write the OS routing table; it keeps the synced FIB view (export stats visible).
-- No TCP-MD5 (`password` is accepted and ignored with a warning), no TTL security, no BFD.
-- Control socket is TCP on localhost instead of a UNIX socket.
-- OSPF, RIP, Babel, RPKI and the other non-BGP protocols are not implemented (they are skipped with a warning).
+`-s` accepts a UNIX socket path (default `/run/rbird.ctl` on Linux) or `host:port` for TCP.
+
+### Web UI
+
+```sh
+rbird web-setup -c /etc/rbird.conf   # asks for user, password, listen address (default 127.0.0.1:8179)
+```
+
+This creates `rbird-web.json` next to the config. The daemon starts the UI automatically when that file exists.
+It covers a dashboard, protocols, routes, config editing with check/apply, a console, logs and password change.
+Logins use argon2 password hashes, HttpOnly session cookies and CSRF protection, and lock out an IP after repeated failures.
+For scripted setups, set `RBIRD_WEB_PASSWORD` (plus optionally `RBIRD_WEB_USER` and `RBIRD_WEB_LISTEN`).
+
+## Features
+
+- **BGP-4**: IPv4 + IPv6 (MP-BGP), 4-byte ASN, ADD-PATH rx/tx, extended messages, extended next hop,
+  route refresh + enhanced route refresh, graceful restart (receiver), LLGR capability, hostname capability,
+  BGP roles + OTC (RFC 9234), RFC 7606 error handling, route reflection, confederations, route server clients,
+  `allow local as`, `enforce first as`, `next hop self/keep/address`, import/receive/export limits,
+  error wait backoff, passive, multihop, collision handling.
+- **Dynamic BGP**: `neighbor range 10.0.0.0/24` spawns one instance per peer (`dynamic name "peer"; dynamic name digits 2;`).
+  Instances disappear when their session ends and survive reconfiguration.
+- **Security** (Linux): TCP-MD5 (`password "..."`), GTSM (`ttl security on`), multihop TTL.
+- **RPKI**: `roa4 table r4;`, `protocol rpki { roa4 { table r4; }; remote "rtr.example" port 323; }` with an RTR v1 client
+  that falls back to v0, `roa_check(r4, net, bgp_path.last)` and `roa_check(r4)`, and `ROA_VALID/INVALID/UNKNOWN`.
+  When ROAs change, imports are re-validated automatically (`rpki reload`, on by default). `show route table r4` lists ROAs.
+- **Kernel** (Linux netlink): exports best routes to any kernel table (`kernel table N`, `metric`) as `proto bird`.
+  It rescans periodically and repairs drift, can learn foreign routes (`learn`), and removes its routes on shutdown unless `persist`.
+- **Device / Direct** (Linux netlink): interface tracking; connected networks for interfaces matching `interface "eth*", "-lo"`.
+- **Tables**: master4/master6 + extra tables, BIRD best-path selection.
+- **Protocols**: bgp, static (via / ECMP / recursive / blackhole / unreachable / prohibit + attributes), pipe, kernel,
+  device, direct, rpki.
+- **Filters**: the BIRD filter language: `filter`, `function` (params, return, recursion), `define`, if/else, case, for,
+  sets, path masks, standard / extended / large communities, methods, `defined()`, `unset()`, `print`.
+- **CLI** (BIRD reply framing and codes): `show status | protocols [all] | route [all|for|table|protocol|where|filter|export|
+  filtered|count|primary] | interfaces | symbols | memory`, `enable | disable | restart`, `reload [in|out]`,
+  `configure [soft|check]`, `eval`, `down`.
+
+## Tests
+
+- `cargo test`: unit tests plus a UNIX control-socket framing test against BIRD 3.4 output.
+- `test/linux/run.sh` (root, Linux, also runs in CI) covers a BGP session with MD5 + GTSM, direct routes from a dummy
+  interface, kernel install/withdraw in table 100, and cleanup on SIGTERM.
+- `test/rtr_server.py` is a minimal RTR cache. `test/rpki_a.conf` + `test/rpki_b.conf` exercise route origin validation end to end.
+- Localhost pairs: `test/a.conf` + `test/b.conf` (BGP), `test/dyn.conf` + `test/p2.conf`/`p3.conf` (dynamic BGP).
+
+## Not implemented yet
+
+OSPF, RIP, Babel, BFD, RAdv, MRT dumps, Flowspec, L3VPN/MPLS, RPKI over SSH, and the BGP graceful restart
+*sender* side. These protocol blocks are currently skipped with a warning. See `ROADMAP.md`.
