@@ -29,7 +29,8 @@ impl Parser {
             "static" => ProtoKind::Static { routes: vec![], check_link: false, igp_table: None },
             "bgp" => ProtoKind::Bgp(Box::default()),
             "pipe" => ProtoKind::Pipe(PipeConf { peer_table: String::new() }),
-            "rpki" | "ospf" | "rip" | "babel" | "bfd" | "radv" | "mrt" | "perf" | "l3vpn" | "aggregator" => {
+            "rpki" => ProtoKind::Rpki(Box::default()),
+            "ospf" | "rip" | "babel" | "bfd" | "radv" | "mrt" | "perf" | "l3vpn" | "aggregator" => {
                 log::warn!("protocol {typ} is not supported, ignored");
                 return self.skip_block();
             }
@@ -139,6 +140,12 @@ impl Parser {
             _ => {}
         }
         match &mut pc.kind {
+            ProtoKind::Rpki(r) => {
+                let mut r2 = (**r).clone();
+                let res = self.rpki_option(&mut r2);
+                **r = r2;
+                res
+            }
             ProtoKind::Bgp(b) => {
                 let mut b2 = (**b).clone();
                 let r = self.bgp_option(&mut b2);
@@ -295,5 +302,74 @@ impl Parser {
         };
         self.end()?;
         Ok(StaticRoute { net, dest, attrs })
+    }
+
+    /// Options of `protocol rpki`.
+    fn rpki_option(&mut self, r: &mut RpkiConf) -> PResult<()> {
+        let kw = self.ident()?;
+        match kw.as_str() {
+            "roa4" | "roa6" => {
+                self.expect_p("{")?;
+                let mut t = None;
+                while !self.eat_p("}") {
+                    let k = self.ident()?;
+                    if k == "table" {
+                        t = Some(self.ident()?);
+                        self.end()?;
+                    } else {
+                        self.skip_stmt()?;
+                    }
+                }
+                self.eat_p(";");
+                let t = t.ok_or_else(|| format!("{kw} channel needs a table"))?;
+                let want = if kw == "roa4" { Afi::Ipv4 } else { Afi::Ipv6 };
+                match self.cfg.roa_tables.iter().find(|(n, _)| *n == t) {
+                    Some((_, a)) if *a == want => {}
+                    Some(_) => return self.err(format!("table '{t}' has wrong type for {kw}")),
+                    None => return self.err(format!("unknown ROA table '{t}' (declare it with `{kw} table {t};`)")),
+                }
+                if kw == "roa4" { r.roa4 = Some(t) } else { r.roa6 = Some(t) }
+                return Ok(());
+            }
+            "remote" => {
+                r.host = match self.next() {
+                    Tok::Str(s) | Tok::Ident(s) => s,
+                    Tok::Ip(a) => a.to_string(),
+                    t => return self.err(format!("cache address expected, found {t:?}")),
+                };
+                if self.eat_kw("port") {
+                    r.port = self.u16()?;
+                }
+            }
+            "port" => r.port = self.u16()?,
+            "refresh" => {
+                self.eat_kw("keep");
+                r.refresh = self.u32()?;
+            }
+            "retry" => {
+                self.eat_kw("keep");
+                r.retry = self.u32()?;
+            }
+            "expire" => {
+                self.eat_kw("keep");
+                r.expire = self.u32()?;
+            }
+            "ignore" => {
+                self.expect_kw("max")?;
+                self.expect_kw("length")?;
+                r.ignore_max_length = self.bool_opt()?;
+            }
+            "transport" => {
+                if !self.eat_kw("tcp") {
+                    return self.err("only `transport tcp` is supported (no SSH)");
+                }
+            }
+            "min" | "max" => {
+                self.expect_kw("version")?;
+                self.u32()?;
+            }
+            _ => return self.err(format!("unknown rpki option '{kw}'")),
+        }
+        self.end()
     }
 }

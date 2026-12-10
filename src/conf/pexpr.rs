@@ -234,6 +234,9 @@ impl Parser {
         if let Some(v) = enum_const(&s) {
             return Ok(Expr::Const(v));
         }
+        if self.cfg.roa_tables.iter().any(|(n, _)| *n == s) {
+            return Ok(Expr::Const(crate::filter::Value::Str(s)));
+        }
         if let Some(v) = self.cfg.defines.get(&s) {
             return Ok(Expr::Const(v.clone()));
         }

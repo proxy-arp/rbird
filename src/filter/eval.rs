@@ -294,7 +294,21 @@ impl<'a> Env<'a> {
         })
     }
 
+    /// roa_check(table) or roa_check(table, prefix, asn) -> ROA_UNKNOWN/VALID/INVALID
+    fn roa_check(&mut self, args: Vec<Value>) -> R<Value> {
+        let (t, net, asn) = match args.as_slice() {
+            [Value::Str(t)] => (t.clone(), self.route.net, self.route.attrs.as_path.last_nonaggregated().unwrap_or(0)),
+            [Value::Str(t), Value::Prefix(p), Value::Int(a)] => (t.clone(), *p, *a as u32),
+            _ => return Err("roa_check: expected (roa table) or (roa table, prefix, asn)".into()),
+        };
+        let v = crate::rpki::check(&t, &net, asn).ok_or_else(|| format!("roa_check: unknown ROA table {t}"))?;
+        Ok(Value::Enum(super::value::EnumKind::Roa, v))
+    }
+
     fn call(&mut self, name: &str, args: Vec<Value>) -> R<Value> {
+        if name == "roa_check" {
+            return self.roa_check(args);
+        }
         if let Some(v) = super::ops::builtin(name, &args)? {
             return Ok(v);
         }

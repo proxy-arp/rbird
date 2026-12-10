@@ -18,6 +18,8 @@ pub struct Daemon {
     pub shutting_down: bool,
     /// per range-protocol counter for dynamic instance names
     pub dyn_seq: HashMap<String, u32>,
+    /// last seen ROA table generations (for `rpki reload`)
+    pub roa_gens: HashMap<String, u64>,
 }
 
 fn pick_router_id(cfg: &Config) -> u32 {
@@ -70,7 +72,11 @@ impl Daemon {
             config_path: path.to_string(),
             shutting_down: false,
             dyn_seq: HashMap::new(),
+            roa_gens: HashMap::new(),
         };
+        for (n, _) in &d.cfg.roa_tables {
+            crate::rpki::ensure(n);
+        }
         for p in d.cfg.protocols.clone() {
             d.start_proto(p);
         }
@@ -112,6 +118,33 @@ impl Daemon {
         self.sort_protos();
     }
 
+    /// Re-run import filters that use roa_check() after ROA tables changed.
+    pub fn rpki_reload(&mut self) {
+        let mut changed = false;
+        for n in crate::rpki::names() {
+            let g = crate::rpki::generation(&n);
+            if self.roa_gens.insert(n, g) != Some(g) {
+                changed = true;
+            }
+        }
+        if !changed {
+            return;
+        }
+        let funcs_use = format!("{:?}", self.cfg.funcs).contains("roa_check");
+        for h in &self.protos {
+            for ch in h.channels.lock().unwrap().iter() {
+                if !ch.conf.rpki_reload {
+                    continue;
+                }
+                let f = format!("{:?}", ch.conf.import);
+                if f.contains("roa_check") || (funcs_use && f.contains("Call(")) {
+                    log::debug!("{}: ROA change, reloading imports", h.conf.name);
+                    ch.reload_import();
+                }
+            }
+        }
+    }
+
     /// Remove dynamic instances whose task has finished.
     pub fn reap(&mut self) {
         self.protos.retain(|h| dyn_parent(h).is_none() || !h.task.is_finished());
@@ -133,6 +166,9 @@ impl Daemon {
             tables.entry(n.clone()).or_insert_with(|| Table::new(n));
         }
         let funcs_changed = new.funcs != self.cfg.funcs;
+        for (n, _) in &new.roa_tables {
+            crate::rpki::ensure(n);
+        }
         self.ctx = Ctx {
             tables: Arc::new(tables),
             funcs: Arc::new(new.funcs.clone()),

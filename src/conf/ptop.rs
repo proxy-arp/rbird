@@ -40,6 +40,19 @@ impl Parser {
                 self.cfg.defines.insert(n, v);
                 self.end()
             }
+            "roa4" | "roa6" => {
+                let afi = if kw == "roa4" { Afi::Ipv4 } else { Afi::Ipv6 };
+                self.expect_kw("table")?;
+                let n = self.ident()?;
+                if self.is_p("{") {
+                    self.skip_block()?;
+                }
+                if self.cfg.roa_tables.iter().any(|(x, _)| *x == n) || self.cfg.tables.iter().any(|(x, _)| *x == n) {
+                    return self.err(format!("duplicate table name '{n}'"));
+                }
+                self.cfg.roa_tables.push((n, afi));
+                self.end()
+            }
             "ipv4" | "ipv6" => {
                 let afi = if kw == "ipv4" { Afi::Ipv4 } else { Afi::Ipv6 };
                 self.expect_kw("table")?;
@@ -71,7 +84,7 @@ impl Parser {
             "function" => self.function_def(),
             "protocol" => self.protocol(false),
             "template" => self.protocol(true),
-            "timeformat" | "mrtdump" | "attribute" | "include" | "watchdog" | "roa4" | "roa6" | "vpn4"
+            "timeformat" | "mrtdump" | "attribute" | "include" | "watchdog" | "vpn4"
             | "vpn6" | "flow4" | "flow6" | "mpls" => {
                 log::warn!("config: '{kw}' ignored");
                 self.skip_stmt()

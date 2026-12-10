@@ -15,6 +15,7 @@ pub enum EnumKind {
     Origin,
     NetType,
     Afi,
+    Roa,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -140,6 +141,9 @@ pub fn path_match(path: &AsPath, mask: &[MaskItem]) -> bool {
 
 pub fn enum_name(k: EnumKind, v: u32) -> String {
     let s = match (k, v) {
+        (EnumKind::Roa, 0) => "ROA_UNKNOWN",
+        (EnumKind::Roa, 1) => "ROA_VALID",
+        (EnumKind::Roa, 2) => "ROA_INVALID",
         (EnumKind::Scope, 0) => "SCOPE_HOST",
         (EnumKind::Scope, 1) => "SCOPE_LINK",
         (EnumKind::Scope, 2) => "SCOPE_SITE",
@@ -168,7 +172,7 @@ pub fn enum_name(k: EnumKind, v: u32) -> String {
 /// Named enum constants usable in filters.
 pub fn enum_const(name: &str) -> Option<Value> {
     use EnumKind::*;
-    for k in [Scope, Source, Dest, Origin, NetType] {
+    for k in [Scope, Source, Dest, Origin, NetType, Roa] {
         for v in 0..6 {
             if enum_name(k, v) == name {
                 return Some(Value::Enum(k, v));

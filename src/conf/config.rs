@@ -301,6 +301,26 @@ pub enum ProtoKind {
     Static { routes: Vec<StaticRoute>, check_link: bool, igp_table: Option<String> },
     Bgp(Box<BgpConf>),
     Pipe(PipeConf),
+    Rpki(Box<RpkiConf>),
+}
+
+/// `protocol rpki`: RTR cache connection feeding ROA tables.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RpkiConf {
+    pub host: String,
+    pub port: u16,
+    pub refresh: u32,
+    pub retry: u32,
+    pub expire: u32,
+    pub ignore_max_length: bool,
+    pub roa4: Option<String>,
+    pub roa6: Option<String>,
+}
+
+impl Default for RpkiConf {
+    fn default() -> Self {
+        RpkiConf { host: String::new(), port: 323, refresh: 3600, retry: 600, expire: 7200, ignore_max_length: false, roa4: None, roa6: None }
+    }
 }
 
 impl ProtoKind {
@@ -312,6 +332,7 @@ impl ProtoKind {
             ProtoKind::Static { .. } => "Static",
             ProtoKind::Bgp(_) => "BGP",
             ProtoKind::Pipe(_) => "Pipe",
+            ProtoKind::Rpki(_) => "RPKI",
         }
     }
 }
@@ -334,6 +355,8 @@ pub struct Config {
     pub hostname: Option<String>,
     pub logs: Vec<LogTarget>,
     pub tables: Vec<(String, Afi)>,
+    /// `roa4 table X;` / `roa6 table X;`
+    pub roa_tables: Vec<(String, Afi)>,
     pub defines: HashMap<String, Value>,
     pub funcs: Funcs,
     pub filters: HashMap<String, Filter>,

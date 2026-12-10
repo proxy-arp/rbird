@@ -232,6 +232,9 @@ pub fn symbols(d: &Daemon) -> Reply {
     for t in d.ctx.tables.keys() {
         l.push(format!("{t:<20} routing table"));
     }
+    for (t, _) in &d.cfg.roa_tables {
+        l.push(format!("{t:<20} ROA table"));
+    }
     for p in &d.protos {
         l.push(format!("{:<20} protocol", p.conf.name));
     }
@@ -261,6 +264,7 @@ pub fn parse_expr(d: &Daemon, src: &str) -> Result<crate::filter::Expr, String> 
     p.cfg.defines = d.cfg.defines.clone();
     p.cfg.funcs = d.cfg.funcs.clone();
     p.cfg.filters = d.cfg.filters.clone();
+    p.cfg.roa_tables = d.cfg.roa_tables.clone();
     p.locals.push(vec![]);
     p.expr()
 }
@@ -341,6 +345,20 @@ pub fn route(d: &Daemon, line: &str, args: &[String]) -> Reply {
     let mut out = Vec::new();
     let (mut n_routes, mut n_nets) = (0usize, 0usize);
     for tn in &tables {
+        if d.cfg.roa_tables.iter().any(|(n, _)| n == tn) {
+            let roas = crate::rpki::entries(tn);
+            if count {
+                n_routes += roas.len();
+                n_nets += roas.len();
+                continue;
+            }
+            out.push(format!("Table {tn}:"));
+            for r in roas {
+                out.push(format!("{}-{} AS{}", r.prefix, r.max_len, r.asn));
+            }
+            out.push(String::new());
+            continue;
+        }
         let Some(t) = d.ctx.tables.get(tn) else {
             return Reply::err(8001, format!("unknown table {tn}"));
         };

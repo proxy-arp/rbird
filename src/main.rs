@@ -13,6 +13,7 @@ mod net;
 mod os;
 mod proto;
 mod rib;
+mod rpki;
 mod util;
 mod web;
 
@@ -121,11 +122,15 @@ fn main() {
         }
         let dd = d.clone();
         tokio::spawn(async move {
-            let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(2));
             loop {
                 tokio::select! {
                     Some(req) = dynrx.recv() => dd.lock().await.spawn_dynamic(req),
-                    _ = tick.tick() => dd.lock().await.reap(),
+                    _ = tick.tick() => {
+                        let mut g = dd.lock().await;
+                        g.reap();
+                        g.rpki_reload();
+                    }
                 }
             }
         });
