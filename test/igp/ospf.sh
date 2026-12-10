@@ -44,7 +44,7 @@ echo "OK: OSPF routes installed in the kernel"
 rbc show protocols all o1 | grep -q "Routes: .* 2 exported" || fail "export counter should be 2 (10.81/16, 10.83/16)"
 echo "OK: export statistics"
 rbc show ospf interface | grep -q "Designated router (ID): 10.50.0.2" || fail "show ospf interface DR"
-rbc show ospf lsadb | grep -q "^ 0005  10.82.0.0 " || fail "lsadb lists BIRD's external LSA"
+rbc show ospf lsadb | grep -Eq "^ 0005  10.82.[0-9.]+ +10.50.0.2 " || fail "lsadb lists BIRD's external LSA"
 echo "OK: show ospf interface / lsadb"
 bdc disable s4 >/dev/null
 WAIT=20 wait_for "external flush" sh -c "! ip netns exec rb $R birdc -s $L/rb.ctl show route 10.82.0.0/16 all | grep -q 'Type: OSPF'" || fail "flushed external still at rbird"
