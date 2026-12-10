@@ -29,7 +29,7 @@ function toast(msg, kind = "") {
 function setLive(on) {
   const l = $("#live");
   l.classList.toggle("off", !on);
-  l.lastChild.textContent = on ? "live" : "offline";
+  l.lastChild.textContent = on ? "connected" : "disconnected";
 }
 
 function fmtDur(s) {

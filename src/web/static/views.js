@@ -10,12 +10,10 @@ function chartSvg(pts) {
   const y = (v) => H - P - (H - 2 * P) * v / max;
   const path = (i) => {
     const line = pts.map((p, k) => `${k ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[i]).toFixed(1)}`).join("");
-    return `${line}L${x(t1)},${H - P}L${x(t0)},${H - P}Z`;
+    return line;
   };
   const grid = [0, 0.5, 1].map((f) => `<line x1="${P}" x2="${W - P}" y1="${y(max * f)}" y2="${y(max * f)}"/><text x="2" y="${y(max * f) + 4}">${fmtNum(Math.round(max * f))}</text>`).join("");
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
-    <defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22d3ee" stop-opacity=".35"/><stop offset="1" stop-color="#22d3ee" stop-opacity="0"/></linearGradient>
-    <linearGradient id="gb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a855f7" stop-opacity=".3"/><stop offset="1" stop-color="#a855f7" stop-opacity="0"/></linearGradient></defs>
     ${grid}<path class="a" d="${path(1)}"/><path class="b" d="${path(2)}"/></svg>`;
 }
 
