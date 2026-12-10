@@ -1,5 +1,6 @@
 //! BGP protocol: lifecycle (connect / retry / error backoff / graceful restart).
 
+pub mod dynamic;
 pub mod export;
 pub mod import;
 pub mod listen;
@@ -64,6 +65,10 @@ pub async fn run(mut env: ProtoEnv) {
         env.status.lock().unwrap().details = vec![format!("Neighbor AS: {a}")];
     }
     let mut incoming = listen::register(c.local_port, env.id, c.neighbor_ip, c.neighbor_range);
+    if c.neighbor_ip.is_none() {
+        return dynamic::run_parent(env, incoming, c.local_port).await;
+    }
+    let dynamic = c.dyn_parent.is_some();
     let mut enabled = !env.conf.disabled;
     let mut err_wait = c.error_wait_time.0;
     let mut last_err: Option<Instant> = None;
@@ -106,6 +111,7 @@ pub async fn run(mut env: ProtoEnv) {
                 }
             } => Some(r),
             Some((s, _)) = incoming.recv() => { let _ = s.set_nodelay(true); Some(s) },
+            _ = tokio::time::sleep(Duration::from_secs(30)), if dynamic => break,
             cmd = crate::proto::next_cmd(&mut env.cmd) => {
                 match cmd {
                     Cmd::Disable => enabled = false,
@@ -123,6 +129,13 @@ pub async fn run(mut env: ProtoEnv) {
         };
         let Some(stream) = stream else { continue };
         let end = session::run(&mut env, &c, stream, &mut incoming, &mut gr).await;
+        if dynamic {
+            // Dynamic instances live only as long as their session
+            if let End::Error { msg, .. } = &end {
+                log::info!("{}: session ended ({msg}), removing dynamic instance", env.conf.name);
+            }
+            break;
+        }
         match end {
             End::Cmd(Cmd::Disable) => {
                 enabled = false;

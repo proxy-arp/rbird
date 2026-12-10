@@ -141,6 +141,8 @@ pub struct BgpConf {
     pub neighbor_ip: Option<IpAddr>,
     /// `neighbor range 10.0.0.0/24` dynamic BGP
     pub neighbor_range: Option<Prefix>,
+    /// Set on spawned dynamic instances: name of the range protocol
+    pub dyn_parent: Option<String>,
     pub neighbor_as: Option<NeighborAs>,
     pub neighbor_port: u16,
     pub interface: Option<String>,
@@ -207,6 +209,7 @@ impl Default for BgpConf {
             local_port: 179,
             neighbor_ip: None,
             neighbor_range: None,
+            dyn_parent: None,
             neighbor_as: None,
             neighbor_port: 179,
             interface: None,

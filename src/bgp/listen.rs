@@ -15,6 +15,8 @@ struct Registry {
     peers: HashMap<(u16, IpAddr), (usize, mpsc::UnboundedSender<Incoming>)>,
     /// dynamic BGP ranges
     ranges: Vec<(u16, Prefix, usize, mpsc::UnboundedSender<Incoming>)>,
+    /// connections accepted by a range protocol, waiting for the spawned instance
+    pending: HashMap<(u16, IpAddr), Incoming>,
     /// running listeners per port
     listening: HashMap<u16, tokio::task::JoinHandle<()>>,
 }
@@ -85,6 +87,9 @@ pub fn register(port: u16, id: usize, peer: Option<IpAddr>, range: Option<Prefix
     let mut r = reg().lock().unwrap();
     if let Some(ip) = peer {
         r.peers.insert((port, norm(ip)), (id, tx.clone()));
+        if let Some(c) = r.pending.remove(&(port, norm(ip))) {
+            let _ = tx.send(c);
+        }
     }
     if let Some(p) = range {
         r.ranges.push((port, p, id, tx));
@@ -100,4 +105,25 @@ pub fn unregister(id: usize) {
     let mut r = reg().lock().unwrap();
     r.peers.retain(|_, v| v.0 != id);
     r.ranges.retain(|x| x.2 != id);
+}
+
+/// Hand an accepted connection over to a (soon to be spawned) dynamic instance.
+/// Ok(true): queued, caller must spawn an instance; Ok(false): delivered to an existing one;
+/// Err: a hand-off for that address is already pending.
+pub fn handoff(port: u16, c: Incoming) -> Result<bool, Incoming> {
+    let ip = norm(c.1.ip());
+    let mut r = reg().lock().unwrap();
+    if r.pending.contains_key(&(port, ip)) {
+        return Err(c);
+    }
+    if let Some((_, t)) = r.peers.get(&(port, ip)) {
+        return t.send(c).map(|_| false).map_err(|e| e.0);
+    }
+    r.pending.insert((port, ip), c);
+    Ok(true)
+}
+
+/// Drop a hand-off that was never picked up.
+pub fn cancel_pending(port: u16, ip: IpAddr) {
+    reg().lock().unwrap().pending.remove(&(port, norm(ip)));
 }

@@ -16,6 +16,8 @@ pub struct Daemon {
     pub reconfigured: SystemTime,
     pub config_path: String,
     pub shutting_down: bool,
+    /// per range-protocol counter for dynamic instance names
+    pub dyn_seq: HashMap<String, u32>,
 }
 
 fn pick_router_id(cfg: &Config) -> u32 {
@@ -67,6 +69,7 @@ impl Daemon {
             reconfigured: SystemTime::now(),
             config_path: path.to_string(),
             shutting_down: false,
+            dyn_seq: HashMap::new(),
         };
         for p in d.cfg.protocols.clone() {
             d.start_proto(p);
@@ -79,6 +82,47 @@ impl Daemon {
         let id = self.next_id;
         self.next_id += 1;
         self.protos.push(proto::spawn(id, p, self.ctx.clone()));
+    }
+
+    /// Start a dynamic BGP instance requested by a range protocol.
+    pub fn spawn_dynamic(&mut self, req: crate::bgp::dynamic::SpawnReq) {
+        self.reap();
+        let parent = self.protos.iter().find(|h| h.conf.name == req.parent).map(|h| h.conf.clone());
+        let (Some(parent), false) = (parent, self.shutting_down) else {
+            crate::bgp::listen::cancel_pending(req.port, req.peer);
+            return;
+        };
+        let (prefix, digits) = match &parent.kind {
+            crate::conf::ProtoKind::Bgp(b) => (b.dynamic_name.clone().unwrap_or_else(|| "dynbgp".into()), b.dynamic_name_digits.min(10)),
+            _ => return,
+        };
+        let mut conf = req.conf;
+        loop {
+            let n = self.dyn_seq.entry(req.parent.clone()).or_insert(0);
+            *n += 1;
+            let name = crate::bgp::dynamic::child_name(&prefix, digits, *n);
+            if !self.protos.iter().any(|h| h.conf.name == name) && !self.cfg.protocols.iter().any(|p| p.name == name) {
+                conf.name = name;
+                break;
+            }
+        }
+        log::info!("{}: spawned for {} by {}", conf.name, req.peer, req.parent);
+        // insert right after the parent and its other children
+        self.start_proto(conf);
+        self.sort_protos();
+    }
+
+    /// Remove dynamic instances whose task has finished.
+    pub fn reap(&mut self) {
+        self.protos.retain(|h| dyn_parent(h).is_none() || !h.task.is_finished());
+    }
+
+    fn sort_protos(&mut self) {
+        let order: Vec<String> = self.cfg.protocols.iter().map(|p| p.name.clone()).collect();
+        self.protos.sort_by_key(|h| {
+            let n = dyn_parent(h).unwrap_or(&h.conf.name);
+            (order.iter().position(|x| x == n).unwrap_or(usize::MAX), dyn_parent(h).is_some() as u8)
+        });
     }
 
     /// Apply a new configuration. `soft`: changed filters reload routes instead of restarting.
@@ -99,7 +143,12 @@ impl Daemon {
         let mut msgs = Vec::new();
         let old = std::mem::take(&mut self.protos);
         let mut to_start = Vec::new();
+        let mut children = Vec::new();
         for h in old {
+            if dyn_parent(&h).is_some() {
+                children.push(h);
+                continue;
+            }
             match new.protocols.iter().find(|p| p.name == h.conf.name) {
                 Some(p) if *p == h.conf && !funcs_changed => kept.push(h),
                 Some(p) if soft && only_filters_changed(&h.conf, p) && !funcs_changed => {
@@ -120,6 +169,16 @@ impl Daemon {
                 }
             }
         }
+        // Dynamic instances survive only if their range protocol was kept unchanged
+        for h in children {
+            let parent = dyn_parent(&h).unwrap().to_string();
+            if kept.iter().any(|k| k.conf.name == parent) {
+                kept.push(h);
+            } else {
+                msgs.push(format!("{}: removed", h.conf.name));
+                stop(h).await;
+            }
+        }
         self.protos = kept;
         for p in &new.protocols {
             if !self.protos.iter().any(|h| h.conf.name == p.name) && !to_start.iter().any(|x| x.name == p.name) {
@@ -131,9 +190,8 @@ impl Daemon {
         for p in new.protocols.iter().filter(|p| to_start.iter().any(|x| x.name == p.name)) {
             self.start_proto(p.clone());
         }
-        let order: Vec<String> = new.protocols.iter().map(|p| p.name.clone()).collect();
-        self.protos.sort_by_key(|h| order.iter().position(|n| *n == h.conf.name).unwrap_or(usize::MAX));
         self.cfg = new;
+        self.sort_protos();
         self.reconfigured = SystemTime::now();
         log::info!("Reconfigured");
         Ok(msgs.join("\n"))
@@ -162,6 +220,13 @@ impl Daemon {
             stop(h).await;
         }
         log::info!("Shutdown completed");
+    }
+}
+
+fn dyn_parent(h: &Handle) -> Option<&str> {
+    match &h.conf.kind {
+        crate::conf::ProtoKind::Bgp(b) => b.dyn_parent.as_deref(),
+        _ => None,
     }
 }
 

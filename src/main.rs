@@ -92,8 +92,19 @@ fn main() {
     let ctl = sock.or(cfg.cli_listen.clone()).unwrap_or(DEFAULT_CTL.into());
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
     rt.block_on(async move {
+        let mut dynrx = bgp::dynamic::init();
         let d = Arc::new(tokio::sync::Mutex::new(daemon::Daemon::new(cfg, &conf)));
         tokio::spawn(cli::serve(ctl, d.clone()));
+        let dd = d.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
+            loop {
+                tokio::select! {
+                    Some(req) = dynrx.recv() => dd.lock().await.spawn_dynamic(req),
+                    _ = tick.tick() => dd.lock().await.reap(),
+                }
+            }
+        });
         let _ = tokio::signal::ctrl_c().await;
         log::info!("Shutting down");
         d.lock().await.shutdown().await;
