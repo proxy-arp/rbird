@@ -1,26 +1,57 @@
 name: CI
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release
-      - run: cargo test --release
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: rustup update stable && rustup default stable
+      - run: cargo build --release --locked
+      - run: cargo test --release --locked --all-targets
   linux-integration:
     runs-on: ubuntu-latest
     needs: build
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: rustup update stable && rustup default stable
+      - run: cargo build --release --locked
       - run: sudo bash test/linux/run.sh
       - run: bash test/rpki_e2e.sh
       - run: bash test/bfd_e2e.sh
       - run: bash test/mrt_e2e.sh
       - if: always()
         run: sudo tail -n 60 /tmp/rbird-it/*.log || true
+  bird-reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: rustup update stable && rustup default stable
+      - run: sudo apt-get update && sudo apt-get install -y autoconf bison flex iproute2
+      - run: cargo build --release --locked
+      - name: Build pinned BIRD reference
+        run: bash test/build_bird340.sh "$RUNNER_TEMP/bird340"
+      - name: Check Unix control interoperability in a network namespace
+        run: |
+          sudo unshare -n python3 test/bird340_control.py target/release/rbird \
+            "$RUNNER_TEMP/bird340/build/bird" "$RUNNER_TEMP/bird340/build/birdcl"
