@@ -200,6 +200,8 @@ pub fn fmt_route(r: &Route, best: bool, all: bool, out: &mut Vec<String>, first:
             OSPF_METRIC2 => format!("\tospf_metric2: {v}"),
             OSPF_TAG => format!("\tospf_tag: 0x{v:08x}"),
             OSPF_ROUTER_ID => format!("\tospf_router_id: {}", fmt_quad(*v)),
+            RA_PREFERENCE => format!("\tra_preference: {}", match v { 0x18 => "low", 0x08 => "high", _ => "medium" }),
+            RA_LIFETIME => format!("\tra_lifetime: {v}"),
             _ => format!("\tbabel_metric: {v}"),
         });
     }

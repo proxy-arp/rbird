@@ -5,6 +5,7 @@ mod pbgp;
 mod pbgp2;
 mod pexpr;
 mod pproto;
+mod pradv;
 mod prip;
 mod pset;
 mod pstmt;

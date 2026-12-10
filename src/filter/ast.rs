@@ -69,6 +69,8 @@ impl AttrId {
             "ospf_tag" => Igp(igp::OSPF_TAG),
             "ospf_router_id" => Igp(igp::OSPF_ROUTER_ID),
             "babel_metric" => Igp(igp::BABEL_METRIC),
+            "ra_preference" => Igp(igp::RA_PREFERENCE),
+            "ra_lifetime" => Igp(igp::RA_LIFETIME),
             _ => return None,
         })
     }
@@ -105,6 +107,8 @@ impl AttrId {
             Igp(igp::OSPF_METRIC2) => "ospf_metric2",
             Igp(igp::OSPF_TAG) => "ospf_tag",
             Igp(igp::OSPF_ROUTER_ID) => "ospf_router_id",
+            Igp(igp::RA_PREFERENCE) => "ra_preference",
+            Igp(igp::RA_LIFETIME) => "ra_lifetime",
             Igp(_) => "babel_metric",
         }
     }

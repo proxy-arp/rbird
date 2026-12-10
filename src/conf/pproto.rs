@@ -46,7 +46,8 @@ impl Parser {
             "bfd" => ProtoKind::Bfd(Box::default()),
             "mrt" => ProtoKind::Mrt(Box::default()),
             "rip" => ProtoKind::Rip(Box::new(RipConf { ng: rip_ng, ..Default::default() })),
-            "ospf" | "babel" | "radv" | "perf" | "l3vpn" | "aggregator" => {
+            "radv" => ProtoKind::Radv(Box::default()),
+            "ospf" | "babel" | "perf" | "l3vpn" | "aggregator" => {
                 log::warn!("protocol {typ} is not supported, ignored");
                 return self.skip_block();
             }
@@ -164,6 +165,12 @@ impl Parser {
             _ => {}
         }
         match &mut pc.kind {
+            ProtoKind::Radv(r) => {
+                let mut r2 = (**r).clone();
+                let res = self.radv_option(&mut r2);
+                **r = r2;
+                res
+            }
             ProtoKind::Rip(r) => {
                 let mut r2 = (**r).clone();
                 let res = self.rip_option(&mut r2);

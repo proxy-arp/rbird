@@ -178,6 +178,12 @@ pub fn enum_name(k: EnumKind, v: u32) -> String {
 /// Named enum constants usable in filters.
 pub fn enum_const(name: &str) -> Option<Value> {
     use EnumKind::*;
+    match name {
+        "RA_PREF_LOW" => return Some(Value::Int(0x18)),
+        "RA_PREF_MEDIUM" => return Some(Value::Int(0)),
+        "RA_PREF_HIGH" => return Some(Value::Int(0x08)),
+        _ => {}
+    }
     for k in [Scope, Source, Dest, Origin, NetType, Roa] {
         for v in 0..16 {
             if enum_name(k, v) == name {

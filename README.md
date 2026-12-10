@@ -63,12 +63,20 @@ For scripted setups, set `RBIRD_WEB_PASSWORD` (plus optionally `RBIRD_WEB_USER` 
   and the kernel protocol keeps the old routes until recovery ends. `show status` shows the progress.
 - **mrtdump** (BGP4MP): `mrtdump "/var/log/bird/bgp.mrt"; mrtdump protocols { states, messages };` logs received
   BGP messages and FSM transitions of every BGP session; per-protocol `mrtdump all|off|{ ... };` overrides it.
+- **RIP** (RFC 2453 RIPv2, RFC 2080 RIPng): `protocol rip [ng] { interface "eth*" { metric 2; update time 30; authentication cryptographic; password "k"; }; }`
+  with plaintext and keyed MD5 auth, split horizon / poison reverse, triggered updates, `rip_metric` / `rip_tag`. Interop-tested against BIRD 2.
+- **RAdv** (RFC 4861, RFC 4191, RFC 8106): `protocol radv { ipv6 { export all; }; trigger 2001:db8::/32; propagate routes yes;
+  rdnss 2001:db8::53; dnssl "example.org"; interface "eth*" { max ra interval 600; managed yes; prefix 2001:db8:1::/64 { valid lifetime 7200; }; }; }`.
+  Advertises interface prefixes (or configured ones, `skip` to hide), M/O flags, MTU, default router lifetime/preference,
+  RDNSS/DNSSL, and exported routes as Route Information options (`ra_preference = RA_PREF_HIGH; ra_lifetime = 900;`).
+  Answers Router Solicitations, rate-limits per RFC 4861 6.2, and sends a final RA with lifetime 0 on shutdown.
+  The `trigger` route makes rbird a default router only while that route exists.
 - **Kernel** (Linux netlink): exports best routes to any kernel table (`kernel table N`, `metric`) as `proto bird`.
   It rescans periodically and repairs drift, can learn foreign routes (`learn`), and removes its routes on shutdown unless `persist`.
 - **Device / Direct** (Linux netlink): interface tracking; connected networks for interfaces matching `interface "eth*", "-lo"`.
 - **Tables**: master4/master6 + extra tables, BIRD best-path selection.
 - **Protocols**: bgp, static (via / ECMP / recursive / blackhole / unreachable / prohibit + attributes), pipe, kernel,
-  device, direct, rpki.
+  device, direct, rpki, bfd, mrt, rip, radv.
 - **Filters**: the BIRD filter language: `filter`, `function` (params, return, recursion), `define`, if/else, case, for,
   sets, path masks, standard / extended / large communities, methods, `defined()`, `unset()`, `print`.
 - **CLI** (BIRD reply framing and codes): `show status | protocols [all] | route [all|for|table|protocol|where|filter|export|
@@ -81,9 +89,10 @@ For scripted setups, set `RBIRD_WEB_PASSWORD` (plus optionally `RBIRD_WEB_USER` 
 - `test/linux/run.sh` (root, Linux, also runs in CI) covers a BGP session with MD5 + GTSM, direct routes from a dummy
   interface, kernel install/withdraw in table 100, and cleanup on SIGTERM.
 - `test/rtr_server.py` is a minimal RTR cache. `test/rpki_a.conf` + `test/rpki_b.conf` exercise route origin validation end to end.
+- `test/igp/rip.sh` (RIP against BIRD 2) and `test/igp/radv.sh` (RAdv against the Linux host stack and `rdisc6`) run in network namespaces in CI.
 - Localhost pairs: `test/a.conf` + `test/b.conf` (BGP), `test/dyn.conf` + `test/p2.conf`/`p3.conf` (dynamic BGP).
 
 ## Not implemented yet
 
-OSPF, RIP, Babel, RAdv, Flowspec, L3VPN/MPLS, RPKI over SSH.
+OSPF, Babel, Flowspec, L3VPN/MPLS, RPKI over SSH.
  These protocol blocks are currently skipped with a warning. See `ROADMAP.md`.

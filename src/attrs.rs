@@ -392,6 +392,9 @@ pub mod igp {
     pub const OSPF_TAG: u8 = 5;
     pub const OSPF_ROUTER_ID: u8 = 6;
     pub const BABEL_METRIC: u8 = 7;
+    /// RFC 4191 route preference, BIRD encoding (RA_PREF_LOW 0x18, MEDIUM 0, HIGH 0x08)
+    pub const RA_PREFERENCE: u8 = 8;
+    pub const RA_LIFETIME: u8 = 9;
 }
 
 impl Default for Attrs {

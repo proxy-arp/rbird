@@ -311,6 +311,7 @@ pub enum ProtoKind {
     Bfd(Box<BfdConf>),
     Mrt(Box<MrtConf>),
     Rip(Box<RipConf>),
+    Radv(Box<RadvConf>),
 }
 
 /// `protocol rip [ng]`
@@ -365,6 +366,113 @@ impl Default for RipIfConf {
             auth: Default::default(),
         }
     }
+}
+
+/// `protocol radv`
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct RadvConf {
+    pub ifaces: Vec<RadvIfConf>,
+    /// `trigger <prefix>`: advertise as default router only while this route exists
+    pub trigger: Option<crate::net::Prefix>,
+    /// `propagate routes`: send exported routes as RFC 4191 Route Information options
+    pub propagate_routes: bool,
+    pub rdnss: Vec<RadvRdnss>,
+    pub dnssl: Vec<RadvDnssl>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RadvIfConf {
+    pub patterns: Vec<String>,
+    pub min_ra_int: Option<u32>,
+    pub max_ra_int: u32,
+    pub min_delay: u32,
+    pub solicited_unicast: bool,
+    pub managed: bool,
+    pub other_config: bool,
+    pub link_mtu: u32,
+    pub reachable_time: u32,
+    pub retrans_timer: u32,
+    pub hop_limit: u8,
+    pub default_lifetime: Option<u32>,
+    pub default_sensitive: bool,
+    /// -1 low, 0 medium, 1 high
+    pub default_preference: i8,
+    pub route_lifetime: Option<u32>,
+    pub route_sensitive: bool,
+    pub prefixes: Vec<RadvPrefixConf>,
+    pub rdnss: Vec<RadvRdnss>,
+    pub dnssl: Vec<RadvDnssl>,
+    pub rdnss_local: bool,
+    pub dnssl_local: bool,
+}
+
+impl Default for RadvIfConf {
+    fn default() -> Self {
+        RadvIfConf {
+            patterns: vec![],
+            min_ra_int: None,
+            max_ra_int: 600,
+            min_delay: 3,
+            solicited_unicast: false,
+            managed: false,
+            other_config: false,
+            link_mtu: 0,
+            reachable_time: 0,
+            retrans_timer: 0,
+            hop_limit: 64,
+            default_lifetime: None,
+            default_sensitive: true,
+            default_preference: 0,
+            route_lifetime: None,
+            route_sensitive: false,
+            prefixes: vec![],
+            rdnss: vec![],
+            dnssl: vec![],
+            rdnss_local: false,
+            dnssl_local: false,
+        }
+    }
+}
+
+impl RadvIfConf {
+    /// RFC 4861 6.2.1: MinRtrAdvInterval defaults to 1/3 MaxRtrAdvInterval (3/4 below 9 s).
+    pub fn min_int(&self) -> u32 {
+        self.min_ra_int.unwrap_or(if self.max_ra_int >= 9 { self.max_ra_int / 3 } else { self.max_ra_int * 3 / 4 }).max(3).min(self.max_ra_int)
+    }
+    pub fn default_life(&self) -> u32 {
+        self.default_lifetime.unwrap_or(3 * self.max_ra_int).min(9000)
+    }
+    pub fn route_life(&self) -> u32 {
+        self.route_lifetime.unwrap_or(3 * self.max_ra_int)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RadvPrefixConf {
+    pub prefix: crate::net::Prefix,
+    pub skip: bool,
+    pub onlink: bool,
+    pub autonomous: bool,
+    pub valid: u32,
+    pub preferred: u32,
+}
+
+impl RadvPrefixConf {
+    pub fn new(prefix: crate::net::Prefix) -> Self {
+        RadvPrefixConf { prefix, skip: false, onlink: true, autonomous: true, valid: 86400, preferred: 14400 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct RadvRdnss {
+    pub lifetime: Option<u32>,
+    pub servers: Vec<std::net::Ipv6Addr>,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct RadvDnssl {
+    pub lifetime: Option<u32>,
+    pub domains: Vec<String>,
 }
 
 /// `protocol mrt`: periodic TABLE_DUMP_V2 dumps.
@@ -437,6 +545,7 @@ impl ProtoKind {
             ProtoKind::Bfd(_) => "BFD",
             ProtoKind::Mrt(_) => "MRT",
             ProtoKind::Rip(_) => "RIP",
+            ProtoKind::Radv(_) => "RAdv",
         }
     }
 }
