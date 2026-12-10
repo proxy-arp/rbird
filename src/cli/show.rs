@@ -10,15 +10,31 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
 pub fn status(d: &Daemon) -> Reply {
-    Reply::ok(vec![
-        format!("rbird {}", env!("CARGO_PKG_VERSION")),
-        format!("Router ID is {}", fmt_quad(d.ctx.router_id)),
-        format!("Hostname is {}", d.ctx.hostname),
-        format!("Current server time is {}", fmt_time(std::time::SystemTime::now())),
-        format!("Last reboot on {}", fmt_time(d.started)),
-        format!("Last reconfiguration on {}", fmt_time(d.reconfigured)),
-        if d.shutting_down { "Shutdown in progress".into() } else { "Daemon is up and running".into() },
-    ])
+    let mut r = Reply::with(1000, vec![format!("rbird {}", env!("CARGO_PKG_VERSION"))]);
+    r.push(1011, format!("Router ID is {}", fmt_quad(d.ctx.router_id)));
+    r.push(1011, format!("Hostname is {}", d.ctx.hostname));
+    r.push(1011, format!("Current server time is {}", fmt_time(std::time::SystemTime::now())));
+    r.push(1011, format!("Last reboot on {}", fmt_time(d.started)));
+    r.push(1011, format!("Last reconfiguration on {}", fmt_time(d.reconfigured)));
+    r.end(13, if d.shutting_down { "Shutdown in progress" } else { "Daemon is up and running" })
+}
+
+/// `show interfaces` (BIRD codes 1001 interface, 1004 flags, 1003 address).
+pub fn interfaces(_d: &Daemon) -> Reply {
+    let ifs = match crate::os::kroute::interfaces() {
+        Ok(v) => v,
+        Err(e) => return Reply::err(8001, format!("Cannot list interfaces: {e}")),
+    };
+    let mut r = Reply::with(0, vec![]);
+    for i in ifs {
+        r.push(1001, format!("{} {} (index={})", i.name, if i.up { "up" } else { "down" }, i.index));
+        let kind = if i.loopback { "Loopback" } else { "MultiAccess" };
+        r.push(1004, format!("	{kind} {} MTU={}", if i.up { "AdminUp LinkUp" } else { "AdminDown LinkDown" }, i.mtu));
+        for (a, l) in &i.addrs {
+            r.push(1003, format!("	{a}/{l}"));
+        }
+    }
+    r
 }
 
 fn filter_name(f: &Filter) -> String {
@@ -31,7 +47,7 @@ fn filter_name(f: &Filter) -> String {
 }
 
 pub fn protocols(d: &Daemon, pat: &str, all: bool) -> Reply {
-    let mut l = vec![format!("{:<12} {:<10} {:<10} {:<6} {:<12} Info", "Name", "Proto", "Table", "State", "Since")];
+    let mut l: Vec<(u16, String)> = vec![(2002, format!("{:<12} {:<10} {:<10} {:<6} {:<12} Info", "Name", "Proto", "Table", "State", "Since"))];
     for h in d.find(pat) {
         let st = h.status.lock().unwrap().clone();
         let chans = h.channels.lock().unwrap().clone();
@@ -42,7 +58,7 @@ pub fn protocols(d: &Daemon, pat: &str, all: bool) -> Reply {
         {
             info = format!("{info:<12}  {e}");
         }
-        l.push(format!(
+        l.push((1002, format!(
             "{:<12} {:<10} {:<10} {:<6} {:<12} {}",
             h.conf.name,
             h.conf.kind.type_name(),
@@ -50,18 +66,18 @@ pub fn protocols(d: &Daemon, pat: &str, all: bool) -> Reply {
             st.state.name(),
             fmt_since(st.since),
             info
-        ));
+        )));
         if !all {
             continue;
         }
         if let Some(desc) = &h.conf.description {
-            l.push(format!("  Description:    {desc}"));
+            l.push((1006, format!("  Description:    {desc}")));
         }
         for x in &st.details {
-            l.push(format!("  {x}"));
+            l.push((1006, format!("  {x}")));
         }
         if let Some(e) = &st.last_error {
-            l.push(format!("  Last error:     {e}"));
+            l.push((1006, format!("  Last error:     {e}")));
         }
         for ch in chans {
             let preferred = ch
@@ -71,38 +87,42 @@ pub fn protocols(d: &Daemon, pat: &str, all: bool) -> Reply {
                 .filter(|(_, v)| v.first().is_some_and(|r| r.proto_id == h.id))
                 .count();
             let s = &ch.stats;
-            l.push(format!("  Channel {}", if ch.conf.afi == crate::net::Afi::Ipv4 { "ipv4" } else { "ipv6" }));
-            l.push(format!("    State:          {}", if st.state == crate::proto::State::Up { "UP" } else { "DOWN" }));
-            l.push(format!("    Table:          {}", ch.table.name));
-            l.push(format!("    Preference:     {}", ch.default_pref));
-            l.push(format!("    Input filter:   {}", filter_name(&ch.conf.import)));
-            l.push(format!("    Output filter:  {}", filter_name(&ch.conf.export)));
+            l.push((1006, format!("  Channel {}", if ch.conf.afi == crate::net::Afi::Ipv4 { "ipv4" } else { "ipv6" })));
+            l.push((1006, format!("    State:          {}", if st.state == crate::proto::State::Up { "UP" } else { "DOWN" })));
+            l.push((1006, format!("    Table:          {}", ch.table.name)));
+            l.push((1006, format!("    Preference:     {}", ch.default_pref)));
+            l.push((1006, format!("    Input filter:   {}", filter_name(&ch.conf.import))));
+            l.push((1006, format!("    Output filter:  {}", filter_name(&ch.conf.export))));
             if let Some(li) = ch.conf.import_limit {
-                l.push(format!("    Import limit:   {} action {:?}", li.max, li.action));
+                l.push((1006, format!("    Import limit:   {} action {:?}", li.max, li.action)));
             }
-            l.push(format!(
+            l.push((1006, format!(
                 "    Routes:         {} imported, {} filtered, {} exported, {} preferred",
                 ch.imported_count(),
                 ch.filtered_count(),
                 s.exported.load(Relaxed),
                 preferred
-            ));
-            l.push("    Route change stats:     received   rejected   filtered    ignored   accepted".into());
-            l.push(format!(
+            )));
+            l.push((1006, "    Route change stats:     received   rejected   filtered    ignored   accepted".into()));
+            l.push((1006, format!(
                 "      Import updates:     {:>10} {:>10} {:>10} {:>10} {:>10}",
                 s.import_updates.load(Relaxed),
                 0,
                 s.import_rejected.load(Relaxed),
                 0,
                 s.import_updates.load(Relaxed).saturating_sub(s.import_rejected.load(Relaxed))
-            ));
-            l.push(format!("      Import withdraws:   {:>10} {:>10} {:>10} {:>10} {:>10}", s.import_withdraws.load(Relaxed), 0, "---", 0, s.import_withdraws.load(Relaxed)));
-            l.push(format!("      Export updates:     {:>10} {:>10} {:>10} {:>10} {:>10}", s.export_updates.load(Relaxed) + s.export_rejected.load(Relaxed), 0, s.export_rejected.load(Relaxed), "---", s.export_updates.load(Relaxed)));
-            l.push(format!("      Export withdraws:   {:>10} {:>10} {:>10} {:>10} {:>10}", s.export_withdraws.load(Relaxed), "---", "---", "---", s.export_withdraws.load(Relaxed)));
+            )));
+            l.push((1006, format!("      Import withdraws:   {:>10} {:>10} {:>10} {:>10} {:>10}", s.import_withdraws.load(Relaxed), 0, "---", 0, s.import_withdraws.load(Relaxed))));
+            l.push((1006, format!("      Export updates:     {:>10} {:>10} {:>10} {:>10} {:>10}", s.export_updates.load(Relaxed) + s.export_rejected.load(Relaxed), 0, s.export_rejected.load(Relaxed), "---", s.export_updates.load(Relaxed))));
+            l.push((1006, format!("      Export withdraws:   {:>10} {:>10} {:>10} {:>10} {:>10}", s.export_withdraws.load(Relaxed), "---", "---", "---", s.export_withdraws.load(Relaxed))));
         }
-        l.push(String::new());
+        l.push((1006, String::new()));
     }
-    Reply::ok(l)
+    let mut r = Reply::with(0, vec![]);
+    for (c, x) in l {
+        r.push(c, x);
+    }
+    r
 }
 
 fn dest_str(r: &Route) -> &'static str {
@@ -219,7 +239,7 @@ pub fn symbols(d: &Daemon) -> Reply {
         l.push(format!("{t:<20} template"));
     }
     l.sort();
-    Reply::ok(l)
+    Reply::with(1010, l)
 }
 
 pub fn memory(d: &Daemon) -> Reply {
@@ -229,7 +249,7 @@ pub fn memory(d: &Daemon) -> Reply {
         nets += n;
         routes += r;
     }
-    Reply::ok(vec![
+    Reply::with(1018, vec![
         "BIRD memory usage (approximate)".into(),
         format!("  Routing tables: {} networks, {} routes (~{} kB)", nets, routes, routes * 400 / 1024),
         format!("  Protocols:      {}", d.protos.len()),
@@ -396,7 +416,7 @@ pub fn route(d: &Daemon, line: &str, args: &[String]) -> Reply {
         }
     }
     if count {
-        out.push(format!("{n_routes} of {n_routes} routes for {n_nets} networks"));
+        return Reply::with(1007, out).end(14, format!("{n_routes} of {n_routes} routes for {n_nets} networks"));
     }
-    Reply::ok(out)
+    Reply::with(1007, out)
 }

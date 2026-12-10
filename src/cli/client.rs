@@ -25,26 +25,36 @@ fn open(addr: &str) -> std::io::Result<Box<dyn Stream>> {
     Ok(Box::new(std::net::TcpStream::connect(addr)?))
 }
 
-fn read_reply(r: &mut BufReader<Box<dyn Stream>>) -> std::io::Result<bool> {
+/// Read one reply. Ok(Some(code)) = final code, Ok(None) = connection closed.
+fn read_reply(r: &mut BufReader<Box<dyn Stream>>) -> std::io::Result<Option<u16>> {
     let mut line = String::new();
     loop {
         line.clear();
         if r.read_line(&mut line)? == 0 {
-            return Ok(false);
+            return Ok(None);
         }
         let l = line.trim_end_matches(['\r', '\n']);
-        if l.len() < 5 {
-            println!("{l}");
+        if let Some(rest) = l.strip_prefix(' ') {
+            println!("{rest}");
             continue;
         }
-        let (code, sep, text) = (&l[..4], &l[4..5], &l[5..]);
-        if code != "0000" {
+        let code = l.get(..4).and_then(|c| c.parse::<u16>().ok());
+        let (Some(code), Some(sep)) = (code, l.get(4..5)) else {
+            println!("{l}");
+            continue;
+        };
+        let text = &l[5..];
+        if code != 0 || !text.is_empty() {
             println!("{text}");
         }
         if sep == " " {
-            return Ok(true);
+            return Ok(Some(code));
         }
     }
+}
+
+fn is_error(code: u16) -> bool {
+    code >= 8000
 }
 
 pub fn run(addr: &str, cmd: Option<String>) -> i32 {
@@ -68,8 +78,8 @@ pub fn run(addr: &str, cmd: Option<String>) -> i32 {
     if let Some(c) = cmd {
         let _ = writeln!(w, "{c}");
         return match read_reply(&mut r) {
-            Ok(_) => 0,
-            Err(_) => 1,
+            Ok(Some(c)) if !is_error(c) => 0,
+            _ => 1,
         };
     }
     println!("{}", greet.get(5..).unwrap_or("").trim());
@@ -89,7 +99,7 @@ pub fn run(addr: &str, cmd: Option<String>) -> i32 {
             return 1;
         }
         match read_reply(&mut r) {
-            Ok(true) => {}
+            Ok(Some(_)) => {}
             _ => return 0,
         }
         if line == "quit" || line == "exit" || line == "down" {

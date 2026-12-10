@@ -185,7 +185,7 @@ async fn cli(State(w): State<W>, Json(b): Json<Value>) -> Response {
         return err(StatusCode::FORBIDDEN, "'down' is disabled from the web UI");
     }
     let r = crate::cli::handle(&w.d, &cmd).await;
-    Json(json!({ "code": r.code, "lines": r.lines })).into_response()
+    Json(json!({ "code": r.code, "lines": r.text() })).into_response()
 }
 
 async fn logs(Query(q): Query<HashMap<String, String>>) -> Response {
