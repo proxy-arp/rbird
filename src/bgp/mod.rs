@@ -126,7 +126,7 @@ pub async fn run(mut env: ProtoEnv) {
                                 g.info = "Active".into();
                                 g.last_error = Some(format!("Socket: {e}"));
                             }
-                            log::debug!("{pname}: connect failed: {e}");
+                            log::info!("{pname}: connect failed: {e}");
                             tokio::time::sleep(Duration::from_secs(c.connect_retry_time as u64)).await;
                         }
                     }

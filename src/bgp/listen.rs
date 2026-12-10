@@ -54,6 +54,12 @@ async fn listen_loop(port: u16) {
     {
         let mut r = reg().lock().unwrap();
         let fds: Vec<_> = listeners.iter().map(crate::os::raw).collect();
+        // Replies (SYN-ACK) must leave with TTL 255 so GTSM peers accept them; accepted
+        // sockets inherit it and get per-peer TTL options afterwards.
+        for (fd, l) in fds.iter().zip(&listeners) {
+            let v6 = l.local_addr().map(|a| a.is_ipv6()).unwrap_or(false);
+            let _ = crate::os::set_ttl(*fd, v6, 255);
+        }
         for ((p, ip), k) in r.keys.iter().filter(|(k, _)| k.0 == port) {
             for fd in &fds {
                 if let Err(e) = crate::os::set_md5(*fd, *ip, Some(k)) {
