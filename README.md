@@ -1,83 +1,56 @@
-# rbird — a BIRD-compatible routing daemon in Rust
+# rbird
 
-rbird speaks BIRD's configuration language, filter language and control protocol, so existing
-`bird.conf` files and `birdc` habits carry over. It's written in safe, async Rust and adds a built-in
-web UI, dynamic BGP, RPKI and Linux kernel integration on top.
+An experimental routing daemon written in Rust, targeting compatibility with [BIRD 3.4.0](https://bird.nic.cz/doc/bird-3.4.0.html). Linux is the primary target. **This is a partial port, not a drop-in replacement.** Use it in a lab before considering deployment. See the [compatibility roadmap](ROADMAP.md).
 
-## Install / build
+## Quick start
 
-```sh
-cargo build --release
-sudo install -m755 target/release/rbird /usr/local/sbin/rbird
-```
-
-On Windows (development only) run `. ./env.sh` first to put cargo + MinGW on `PATH`.
-
-## Run
+With a current Rust toolchain, build the daemon and validate a checked-in example without starting it:
 
 ```sh
-rbird -p -c /etc/rbird.conf          # check the configuration and exit
-sudo rbird -c /etc/rbird.conf        # start (control socket /run/rbird.ctl)
-rbird birdc                          # interactive client (birdc-compatible)
-rbird birdc show protocols all       # one-shot command; exit status 1 on error
+cargo build --release --locked
+./target/release/rbird -p -c test/a.conf
 ```
 
-Signals: `SIGTERM`/`SIGINT` shut down cleanly (kernel routes are removed unless `persist`),
-`SIGHUP` reloads the configuration like `birdc configure`.
-
-`-s` accepts a UNIX socket path (default `/run/rbird.ctl` on Linux) or `host:port` for TCP.
-
-### Web UI
+On Linux, try the control socket in an isolated network namespace (requires `unshare` and `ip`):
 
 ```sh
-rbird web-setup -c /etc/rbird.conf   # asks for user, password, listen address (default 127.0.0.1:8179)
+unshare -Urn bash -euc '
+  ip link set lo up
+  tmp=$(mktemp -d)
+  trap '\''rm -rf -- "$tmp"'\'' EXIT
+  printf "router id 192.0.2.42;\nprotocol device {}\n" > "$tmp/bird.conf"
+  ./target/release/rbird -f -c "$tmp/bird.conf" -s "$tmp/bird.ctl" &
+  pid=$!
+  trap '\''kill "$pid" 2>/dev/null || true; wait "$pid" || true; rm -rf -- "$tmp"'\'' EXIT
+  for i in {1..50}; do
+    [ ! -S "$tmp/bird.ctl" ] || break
+    sleep 0.1
+  done
+  ./target/release/rbird birdc -s "$tmp/bird.ctl" show status
+'
 ```
 
-This creates `rbird-web.json` next to the config. The daemon starts the UI automatically when that file exists.
-It covers a dashboard, protocols, routes, config editing with check/apply, a console, logs and password change.
-Logins use argon2 password hashes, HttpOnly session cookies and CSRF protection, and lock out an IP after repeated failures.
-For scripted setups, set `RBIRD_WEB_PASSWORD` (plus optionally `RBIRD_WEB_USER` and `RBIRD_WEB_LISTEN`).
+## What's implemented
 
-## Features
+| Area | Current scope |
+| --- | --- |
+| Routing | IPv4 and IPv6 BGP, dynamic peers, Static, Pipe, multiple tables and BIRD-style filters |
+| Linux integration | Device and Direct interface discovery, kernel route import/export through netlink, TCP-MD5 and GTSM |
+| Other routing features | RPKI over RTR, BFD, and TABLE_DUMP_V2 MRT snapshots |
+| Operations | Unix control socket on Linux, bundled `birdc` subcommand, and optional web UI (`rbird web-setup -c <config>`) |
 
-- **BGP-4**: IPv4 + IPv6 (MP-BGP), 4-byte ASN, ADD-PATH rx/tx, extended messages, extended next hop,
-  route refresh + enhanced route refresh, graceful restart (receiver), LLGR capability, hostname capability,
-  BGP roles + OTC (RFC 9234), RFC 7606 error handling, route reflection, confederations, route server clients,
-  `allow local as`, `enforce first as`, `next hop self/keep/address`, import/receive/export limits,
-  error wait backoff, passive, multihop, collision handling.
-- **Dynamic BGP**: `neighbor range 10.0.0.0/24` spawns one instance per peer (`dynamic name "peer"; dynamic name digits 2;`).
-  Instances disappear when their session ends and survive reconfiguration.
-- **Security** (Linux): TCP-MD5 (`password "..."`), GTSM (`ttl security on`), multihop TTL.
-- **RPKI**: `roa4 table r4;`, `protocol rpki { roa4 { table r4; }; remote "rtr.example" port 323; }` with an RTR v1 client
-  that falls back to v0, `roa_check(r4, net, bgp_path.last)` and `roa_check(r4)`, and `ROA_VALID/INVALID/UNKNOWN`.
-  When ROAs change, imports are re-validated automatically (`rpki reload`, on by default). `show route table r4` lists ROAs.
-- **BFD** (RFC 5880/5881/5883): `protocol bfd { interface "*" { min rx interval 20 ms; min tx interval 50 ms; multiplier 3; }; multihop { ... }; neighbor 192.0.2.1; }`
-  and `bfd on|graceful` in BGP. Sessions use jittered transmission, slow timers until Up and a Poll/Final sequence.
-  A BFD failure drops BGP in milliseconds (Cease / "BFD session down"). Run `show bfd sessions` to see them.
-- **MRT** (RFC 6396 TABLE_DUMP_V2, RFC 8050 ADD-PATH): `protocol mrt { table "master*"; filename "/var/log/bird/%N-%F-%T.mrt"; period 300; where net.len <= 24; }`
-  dumps all routes of the matching tables periodically; `mrt dump table master4 to "/tmp/rib.mrt" [filter F | where ...]`
-  dumps on demand. Files open with bgpdump/bgpkit. `always add path` forces ADD-PATH records.
-- **Kernel** (Linux netlink): exports best routes to any kernel table (`kernel table N`, `metric`) as `proto bird`.
-  It rescans periodically and repairs drift, can learn foreign routes (`learn`), and removes its routes on shutdown unless `persist`.
-- **Device / Direct** (Linux netlink): interface tracking; connected networks for interfaces matching `interface "eth*", "-lo"`.
-- **Tables**: master4/master6 + extra tables, BIRD best-path selection.
-- **Protocols**: bgp, static (via / ECMP / recursive / blackhole / unreachable / prohibit + attributes), pipe, kernel,
-  device, direct, rpki.
-- **Filters**: the BIRD filter language: `filter`, `function` (params, return, recursion), `define`, if/else, case, for,
-  sets, path masks, standard / extended / large communities, methods, `defined()`, `unset()`, `print`.
-- **CLI** (BIRD reply framing and codes): `show status | protocols [all] | route [all|for|table|protocol|where|filter|export|
-  filtered|count|primary] | interfaces | symbols | memory`, `enable | disable | restart`, `reload [in|out]`,
-  `configure [soft|check]`, `eval`, `down`.
+Feature presence is not parity. OSPF, RIP, Babel, RAdv, Flowspec and L3VPN/MPLS are not implemented. Windows builds are for development and do not provide the Linux networking integration. The Rust daemon runs independently of the upstream C binary.
 
 ## Tests
 
-- `cargo test`: unit tests plus a UNIX control-socket framing test against BIRD 3.4 output.
-- `test/linux/run.sh` (root, Linux, also runs in CI) covers a BGP session with MD5 + GTSM, direct routes from a dummy
-  interface, kernel install/withdraw in table 100, and cleanup on SIGTERM.
-- `test/rtr_server.py` is a minimal RTR cache. `test/rpki_a.conf` + `test/rpki_b.conf` exercise route origin validation end to end.
-- Localhost pairs: `test/a.conf` + `test/b.conf` (BGP), `test/dyn.conf` + `test/p2.conf`/`p3.conf` (dynamic BGP).
+```sh
+cargo test --locked --all-targets
+```
 
-## Not implemented yet
+- [GitHub Actions](https://github.com/proxy-arp/rbird/actions) runs build and test jobs on Linux and Windows and runs Linux integration scenarios for BGP, kernel routes, RPKI, BFD and MRT.
+- [`test/bird340_control.py`](test/bird340_control.py) checks the Unix control socket against the original BIRD 3.4.0. Its header shows the command, including the network namespace and paths to the reference binaries.
+- See [CONTRIBUTING.md](CONTRIBUTING.md) for what to include in a regression test or bug report.
 
-OSPF, RIP, Babel, RAdv, MRT BGP4MP message logging (`mrtdump`), Flowspec, L3VPN/MPLS, RPKI over SSH, and the BGP graceful restart
-*sender* side, BFD authentication. These protocol blocks are currently skipped with a warning. See `ROADMAP.md`.
+## Credits
+
+The original rbird source was provided by [@xMatei69](https://github.com/xMatei69) and published with permission. This repository includes subsequent work from its contributors. The [CZ.NIC BIRD project](https://gitlab.nic.cz/labs/bird) defines the compatibility target and provides the reference implementation for testing.
