@@ -24,7 +24,7 @@ out=$(BD rdisc6 -1 -w 3000 vbd 2>&1)
 echo "$out"
 echo "$out" | grep -q "Recursive DNS server.*2001:db8:50::53" || fail "RDNSS missing"
 echo "$out" | grep -q "DNS search list.*example.org" || fail "DNSSL missing"
-echo "$out" | grep -Eq "Stateful other config *: *Yes" || fail "O flag missing"
+echo "$out" | grep -Eq "Stateful other conf[a-z.]* *: *Yes" || fail "O flag missing"
 echo "OK: solicited RA with RDNSS, DNSSL and O flag"
 RB $R birdc -s $L/rb.ctl disable trig >/dev/null
 WAIT=20 wait_for "default route gone after trigger loss" sh -c "! ip netns exec bd ip -6 route show default | grep -q 'proto ra'" || fail "default route kept after trigger withdrawn"
