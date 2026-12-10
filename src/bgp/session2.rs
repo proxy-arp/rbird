@@ -122,7 +122,7 @@ pub(super) async fn established(
     let mut bfd_req = c.bfd.then(|| {
         if !crate::bfd::is_configured() {
             log::warn!("{}: `bfd on` but no `protocol bfd` configured; using default BFD timers", s.env.conf.name);
-            crate::bfd::configure(Default::default(), Default::default(), None);
+            crate::bfd::configure(Default::default(), Default::default(), None, Default::default());
         }
         crate::bfd::request(crate::bfd::Key { peer, local: c.local_ip, multihop: c.multihop.is_some() }, &s.env.conf.name.clone())
     });

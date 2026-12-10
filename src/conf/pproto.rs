@@ -396,7 +396,7 @@ impl Parser {
     }
 
     /// `{ min rx interval 20 ms; min tx interval 50 ms; idle tx interval 1 s; multiplier 3; passive on; }`
-    fn bfd_opts(&mut self, o: &mut crate::bfd::Opts) -> PResult<()> {
+    fn bfd_opts(&mut self, o: &mut crate::bfd::Opts, au: &mut crate::bfd::auth::Auth) -> PResult<()> {
         self.expect_p("{")?;
         while !self.eat_p("}") {
             let k = self.ident()?;
@@ -419,10 +419,42 @@ impl Parser {
                 }
                 "multiplier" => o.mult = self.u32()?.clamp(1, 255) as u8,
                 "passive" => o.passive = self.bool_opt()?,
-                "authentication" | "password" => {
-                    log::warn!("BFD authentication is not supported yet; ignored");
-                    self.skip_stmt()?;
-                    continue;
+                "authentication" => {
+                    use crate::bfd::auth::AuthType as A;
+                    let met = self.eat_kw("meticulous");
+                    au.typ = if self.eat_kw("none") {
+                        A::None
+                    } else if self.eat_kw("simple") {
+                        A::Simple
+                    } else {
+                        self.expect_kw("keyed")?;
+                        match (self.ident()?.as_str(), met) {
+                            ("md5", false) => A::KeyedMd5,
+                            ("md5", true) => A::MeticulousMd5,
+                            ("sha1", false) => A::KeyedSha1,
+                            ("sha1", true) => A::MeticulousSha1,
+                            (h, _) => return self.err(format!("unsupported BFD authentication '{h}'")),
+                        }
+                    };
+                }
+                "password" => {
+                    let pw = self.string()?.into_bytes();
+                    let mut id = au.keys.len() as u8 + 1;
+                    if self.eat_p("{") {
+                        while !self.eat_p("}") {
+                            if self.eat_kw("id") {
+                                id = self.u32()?.min(255) as u8;
+                                self.end()?;
+                            } else {
+                                // generate/accept from/to lifetimes: not enforced
+                                self.skip_stmt()?;
+                            }
+                        }
+                    }
+                    if pw.is_empty() || pw.len() > 20 {
+                        return self.err("BFD password must be 1-20 characters");
+                    }
+                    au.keys.push((id, pw));
                 }
                 _ => return self.err(format!("unknown bfd option '{k}'")),
             }
@@ -494,15 +526,17 @@ impl Parser {
                         break;
                     }
                 }
-                let mut o = b.single;
-                self.bfd_opts(&mut o)?;
+                let (mut o, mut a) = (b.single, b.single_auth.clone());
+                self.bfd_opts(&mut o, &mut a)?;
                 b.single = o;
+                b.single_auth = a;
                 Ok(())
             }
             "multihop" => {
-                let mut o = b.multi;
-                self.bfd_opts(&mut o)?;
+                let (mut o, mut a) = (b.multi, b.multi_auth.clone());
+                self.bfd_opts(&mut o, &mut a)?;
                 b.multi = o;
+                b.multi_auth = a;
                 Ok(())
             }
             "neighbor" => {

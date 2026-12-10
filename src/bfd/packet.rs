@@ -1,4 +1,4 @@
-//! BFD control packet (RFC 5880 section 4.1), without authentication.
+//! BFD control packet (RFC 5880 section 4.1). Authentication is checked in `auth`.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BState {
@@ -90,9 +90,8 @@ impl Packet {
         if len < 24 || len > b.len() {
             return Err("bad length");
         }
-        let auth = b[1] & 0x04 != 0;
-        if auth {
-            return Err("authentication not supported");
+        if b[1] & 0x04 != 0 && len < 26 {
+            return Err("bad length");
         }
         let be = |o: usize| u32::from_be_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
         let p = Packet {

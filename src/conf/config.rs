@@ -344,6 +344,8 @@ pub struct BfdConf {
     pub single: crate::bfd::Opts,
     pub multi: crate::bfd::Opts,
     pub neighbors: Vec<BfdNeighbor>,
+    pub single_auth: crate::bfd::auth::Auth,
+    pub multi_auth: crate::bfd::auth::Auth,
     /// rbird extension: bind BFD sockets to one address (`listen address X;`)
     pub listen: Option<IpAddr>,
 }

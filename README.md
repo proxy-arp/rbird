@@ -52,7 +52,7 @@ For scripted setups, set `RBIRD_WEB_PASSWORD` (plus optionally `RBIRD_WEB_USER` 
   that falls back to v0, `roa_check(r4, net, bgp_path.last)` and `roa_check(r4)`, and `ROA_VALID/INVALID/UNKNOWN`.
   When ROAs change, imports are re-validated automatically (`rpki reload`, on by default). `show route table r4` lists ROAs.
 - **BFD** (RFC 5880/5881/5883): `protocol bfd { interface "*" { min rx interval 20 ms; min tx interval 50 ms; multiplier 3; }; multihop { ... }; neighbor 192.0.2.1; }`
-  and `bfd on|graceful` in BGP. Sessions use jittered transmission, slow timers until Up and a Poll/Final sequence.
+  and `bfd on|graceful` in BGP. Authentication: `authentication simple|keyed md5|keyed sha1|meticulous keyed md5|meticulous keyed sha1; password "x" { id 5; };`. Sessions use jittered transmission, slow timers until Up and a Poll/Final sequence.
   A BFD failure drops BGP in milliseconds (Cease / "BFD session down"). Run `show bfd sessions` to see them.
 - **MRT** (RFC 6396 TABLE_DUMP_V2, RFC 8050 ADD-PATH): `protocol mrt { table "master*"; filename "/var/log/bird/%N-%F-%T.mrt"; period 300; where net.len <= 24; }`
   dumps all routes of the matching tables periodically; `mrt dump table master4 to "/tmp/rib.mrt" [filter F | where ...]`
@@ -82,4 +82,4 @@ For scripted setups, set `RBIRD_WEB_PASSWORD` (plus optionally `RBIRD_WEB_USER` 
 ## Not implemented yet
 
 OSPF, RIP, Babel, RAdv, Flowspec, L3VPN/MPLS, RPKI over SSH, and the BGP graceful restart
-*sender* side, BFD authentication. These protocol blocks are currently skipped with a warning. See `ROADMAP.md`.
+*sender* side. These protocol blocks are currently skipped with a warning. See `ROADMAP.md`.

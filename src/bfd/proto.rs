@@ -35,7 +35,7 @@ pub async fn run(mut env: ProtoEnv) {
             }
             continue;
         }
-        super::configure(c.single, c.multi, c.listen);
+        super::configure(c.single, c.multi, c.listen, (c.single_auth.clone(), c.multi_auth.clone()));
         let reqs: Vec<Request> = c
             .neighbors
             .iter()

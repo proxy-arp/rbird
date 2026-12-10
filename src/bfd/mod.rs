@@ -4,6 +4,7 @@
 //! channel with the session state and removes the session when dropped. Sessions run
 //! as independent tasks; incoming packets are demultiplexed by discriminator or address.
 
+pub mod auth;
 pub mod packet;
 pub mod proto;
 pub mod session;
@@ -61,7 +62,7 @@ pub struct Info {
 struct Sess {
     key: Key,
     info: Arc<Mutex<Info>>,
-    rx: mpsc::UnboundedSender<packet::Packet>,
+    rx: mpsc::UnboundedSender<(packet::Packet, Vec<u8>)>,
     state: watch::Receiver<BState>,
     task: tokio::task::JoinHandle<()>,
     refs: usize,
@@ -75,6 +76,8 @@ struct Engine {
     single: Opts,
     multi: Opts,
     configured: bool,
+    single_auth: auth::Auth,
+    multi_auth: auth::Auth,
     listen: Option<IpAddr>,
     started: bool,
 }
@@ -85,8 +88,10 @@ fn eng() -> &'static Mutex<Engine> {
 }
 
 /// Set options from the bfd protocol (called on start / reconfigure).
-pub fn configure(single: Opts, multi: Opts, listen: Option<IpAddr>) {
+pub fn configure(single: Opts, multi: Opts, listen: Option<IpAddr>, auth: (auth::Auth, auth::Auth)) {
     let mut e = eng().lock().unwrap();
+    e.single_auth = auth.0;
+    e.multi_auth = auth.1;
     e.single = single;
     e.multi = multi;
     e.listen = listen;
@@ -141,7 +146,7 @@ fn dispatch(b: &[u8], from: SocketAddr, multihop: bool) {
     };
     match key.and_then(|k| e.sessions.get(&k)) {
         Some(s) if s.key.peer == ip => {
-            let _ = s.rx.send(p);
+            let _ = s.rx.send((p, b.to_vec()));
         }
         _ => log::debug!("BFD: packet from {ip} for unknown session"),
     }
@@ -182,6 +187,7 @@ pub fn request(key: Key, owner: &str) -> Request {
         return Request { key, owner: owner.to_string(), state: s.state.clone() };
     }
     let opts = if key.multihop { e.multi } else { e.single };
+    let au = if key.multihop { e.multi_auth.clone() } else { e.single_auth.clone() };
     let mut disc;
     loop {
         disc = rand::random::<u32>();
@@ -203,7 +209,7 @@ pub fn request(key: Key, owner: &str) -> Request {
     }));
     let (ptx, prx) = mpsc::unbounded_channel();
     let (stx, srx) = watch::channel(BState::Down);
-    let task = tokio::spawn(session::run(key.clone(), opts, disc, info.clone(), prx, stx, e.listen));
+    let task = tokio::spawn(session::run(key.clone(), opts, au, disc, info.clone(), prx, stx, e.listen));
     e.by_disc.insert(disc, key.clone());
     e.sessions.insert(key.clone(), Sess { key: key.clone(), info, rx: ptx, state: srx.clone(), task, refs: 1 });
     Request { key, owner: owner.to_string(), state: srx }

@@ -50,9 +50,10 @@ struct St {
 pub async fn run(
     key: Key,
     o: Opts,
+    au: super::auth::Auth,
     disc: u32,
     info: Arc<Mutex<Info>>,
-    mut rx: mpsc::UnboundedReceiver<Packet>,
+    mut rx: mpsc::UnboundedReceiver<(Packet, Vec<u8>)>,
     state_tx: watch::Sender<BState>,
     listen: Option<IpAddr>,
 ) {
@@ -76,6 +77,7 @@ pub async fn run(
         last_rx: None,
     };
     let mut next_tx = Instant::now();
+    let mut seq = super::auth::Seq::default();
     loop {
         // RFC 5880 6.8.3: at least 1 s while not Up
         let des_tx = if s.state == BState::Up { o.min_tx } else { o.idle_tx.max(1_000_000) };
@@ -102,7 +104,11 @@ pub async fn run(
         };
         tokio::select! {
             p = rx.recv() => {
-                let Some(p) = p else { return };
+                let Some((p, raw)) = p else { return };
+                if let Err(e) = au.verify(&raw, &mut seq, p.mult) {
+                    log::debug!("BFD {}: packet dropped: {e}", key.peer);
+                    continue;
+                }
                 let old = s.state;
                 s.remote_disc = p.my_disc;
                 s.remote_state = p.state;
@@ -137,7 +143,7 @@ pub async fn run(
                 }
                 if p.poll {
                     // answer immediately with Final
-                    let _ = sock.send_to(&send_now(&s, true).encode(), dst).await;
+                    let _ = sock.send_to(&au.sign(&send_now(&s, true).encode(), &mut seq), dst).await;
                 }
             }
             _ = tokio::time::sleep_until(deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600))), if deadline.is_some() && matches!(s.state, BState::Init | BState::Up) => {
@@ -146,13 +152,14 @@ pub async fn run(
                 s.diag = DIAG_EXPIRED;
                 s.remote_disc = 0;
                 s.last_rx = None;
+                seq.rcv = None;
                 s.remote_min_rx = 1;
                 transition(&key, &info, &state_tx, old, &s);
             }
             _ = tokio::time::sleep_until(next_tx) => {
                 // passive: stay silent until the peer speaks (RFC 5880 6.1)
                 if !(o.passive && s.remote_disc == 0) {
-                    if let Err(e) = sock.send_to(&send_now(&s, false).encode(), dst).await {
+                    if let Err(e) = sock.send_to(&au.sign(&send_now(&s, false).encode(), &mut seq), dst).await {
                         log::debug!("BFD {}: send: {e}", key.peer);
                     }
                 }
