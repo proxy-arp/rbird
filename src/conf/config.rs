@@ -1,0 +1,353 @@
+//! Configuration data model (mirrors BIRD 2.x options).
+
+use crate::filter::{Filter, Funcs, Value};
+use crate::net::{Afi, Prefix};
+use std::collections::HashMap;
+use std::net::IpAddr;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LogTarget {
+    /// "stderr", "syslog" or a file path
+    pub dest: String,
+    pub classes: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LimitAction {
+    Warn,
+    Block,
+    Restart,
+    Disable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Limit {
+    pub max: u32,
+    pub action: LimitAction,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum NextHopSelf {
+    #[default]
+    No,
+    Yes,
+    Ebgp,
+    Ibgp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum AddPath {
+    #[default]
+    Off,
+    Rx,
+    Tx,
+    Both,
+}
+
+impl AddPath {
+    pub fn rx(&self) -> bool {
+        matches!(self, AddPath::Rx | AddPath::Both)
+    }
+    pub fn tx(&self) -> bool {
+        matches!(self, AddPath::Tx | AddPath::Both)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChannelConf {
+    pub afi: Afi,
+    pub table: String,
+    pub import: Filter,
+    pub export: Filter,
+    pub import_limit: Option<Limit>,
+    pub receive_limit: Option<Limit>,
+    pub export_limit: Option<Limit>,
+    pub preference: Option<u32>,
+    pub import_keep_filtered: bool,
+    pub rpki_reload: bool,
+    // BGP-specific
+    pub next_hop_self: NextHopSelf,
+    pub next_hop_keep: NextHopSelf,
+    pub next_hop_address: Option<IpAddr>,
+    pub next_hop_prefer_global: bool,
+    pub gateway_recursive: Option<bool>,
+    pub add_path: AddPath,
+    pub graceful_restart: Option<bool>,
+    pub llgr: Option<bool>,
+    pub llgr_stale_time: Option<u32>,
+    pub extended_next_hop: bool,
+    pub mandatory: bool,
+    pub import_table: bool,
+    pub export_table: bool,
+    pub secondary: bool,
+    pub igp_table: Option<String>,
+}
+
+impl ChannelConf {
+    pub fn new(afi: Afi) -> ChannelConf {
+        ChannelConf {
+            afi,
+            table: match afi {
+                Afi::Ipv4 => "master4".into(),
+                Afi::Ipv6 => "master6".into(),
+            },
+            import: Filter::AcceptAll,
+            export: Filter::RejectAll,
+            import_limit: None,
+            receive_limit: None,
+            export_limit: None,
+            preference: None,
+            import_keep_filtered: false,
+            rpki_reload: true,
+            next_hop_self: NextHopSelf::No,
+            next_hop_keep: NextHopSelf::No,
+            next_hop_address: None,
+            next_hop_prefer_global: false,
+            gateway_recursive: None,
+            add_path: AddPath::Off,
+            graceful_restart: None,
+            llgr: None,
+            llgr_stale_time: None,
+            extended_next_hop: false,
+            mandatory: false,
+            import_table: false,
+            export_table: false,
+            secondary: false,
+            igp_table: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NeighborAs {
+    Asn(u32),
+    Internal,
+    External,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum GrMode {
+    #[default]
+    Aware,
+    On,
+    Off,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BgpConf {
+    pub local_ip: Option<IpAddr>,
+    pub local_as: u32,
+    pub local_port: u16,
+    pub neighbor_ip: Option<IpAddr>,
+    /// `neighbor range 10.0.0.0/24` dynamic BGP
+    pub neighbor_range: Option<Prefix>,
+    pub neighbor_as: Option<NeighborAs>,
+    pub neighbor_port: u16,
+    pub interface: Option<String>,
+    pub multihop: Option<u8>,
+    pub direct: bool,
+    pub passive: bool,
+    pub rr_client: bool,
+    pub rr_cluster_id: Option<u32>,
+    pub rs_client: bool,
+    pub confederation: Option<u32>,
+    pub confederation_member: bool,
+    pub hold_time: u16,
+    pub startup_hold_time: u16,
+    pub keepalive_time: Option<u16>,
+    pub min_hold_time: u16,
+    pub min_keepalive_time: u16,
+    pub connect_retry_time: u32,
+    pub connect_delay_time: u32,
+    pub error_wait_time: (u32, u32),
+    pub error_forget_time: u32,
+    pub disable_after_error: bool,
+    pub disable_after_cease: bool,
+    pub path_metric: bool,
+    pub med_metric: bool,
+    pub igp_metric: bool,
+    pub prefer_older: bool,
+    pub deterministic_med: bool,
+    pub default_med: u32,
+    pub default_local_pref: u32,
+    pub capabilities: bool,
+    pub advertise_hostname: bool,
+    pub advertise_ipv4: bool,
+    pub enable_route_refresh: bool,
+    pub enable_enhanced_route_refresh: bool,
+    pub graceful_restart: GrMode,
+    pub graceful_restart_time: u16,
+    pub llgr: GrMode,
+    pub llgr_stale_time: u32,
+    pub interpret_communities: bool,
+    pub enable_as4: bool,
+    pub enable_extended_messages: bool,
+    pub allow_local_as: Option<u32>,
+    pub allow_as_sets: bool,
+    pub enforce_first_as: bool,
+    pub allow_local_pref: bool,
+    pub allow_med: bool,
+    pub password: Option<String>,
+    pub ttl_security: bool,
+    pub check_link: bool,
+    pub bfd: bool,
+    pub local_role: Option<u8>,
+    pub require_roles: bool,
+    pub strict_bind: bool,
+    pub free_bind: bool,
+    pub dynamic_name: Option<String>,
+    pub dynamic_name_digits: u8,
+}
+
+impl Default for BgpConf {
+    fn default() -> Self {
+        BgpConf {
+            local_ip: None,
+            local_as: 0,
+            local_port: 179,
+            neighbor_ip: None,
+            neighbor_range: None,
+            neighbor_as: None,
+            neighbor_port: 179,
+            interface: None,
+            multihop: None,
+            direct: false,
+            passive: false,
+            rr_client: false,
+            rr_cluster_id: None,
+            rs_client: false,
+            confederation: None,
+            confederation_member: false,
+            hold_time: 240,
+            startup_hold_time: 240,
+            keepalive_time: None,
+            min_hold_time: 3,
+            min_keepalive_time: 1,
+            connect_retry_time: 120,
+            connect_delay_time: 5,
+            error_wait_time: (60, 300),
+            error_forget_time: 300,
+            disable_after_error: false,
+            disable_after_cease: false,
+            path_metric: true,
+            med_metric: false,
+            igp_metric: true,
+            prefer_older: false,
+            deterministic_med: false,
+            default_med: 0,
+            default_local_pref: 100,
+            capabilities: true,
+            advertise_hostname: false,
+            advertise_ipv4: true,
+            enable_route_refresh: true,
+            enable_enhanced_route_refresh: true,
+            graceful_restart: GrMode::Aware,
+            graceful_restart_time: 120,
+            llgr: GrMode::Aware,
+            llgr_stale_time: 0,
+            interpret_communities: true,
+            enable_as4: true,
+            enable_extended_messages: true,
+            allow_local_as: None,
+            allow_as_sets: true,
+            enforce_first_as: false,
+            allow_local_pref: false,
+            allow_med: false,
+            password: None,
+            ttl_security: false,
+            check_link: false,
+            bfd: false,
+            local_role: None,
+            require_roles: false,
+            strict_bind: false,
+            free_bind: false,
+            dynamic_name: None,
+            dynamic_name_digits: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum StaticDest {
+    Via(Vec<(IpAddr, Option<String>, u32)>), // gateway, iface, weight (ECMP)
+    Recursive(IpAddr),
+    Blackhole,
+    Unreachable,
+    Prohibit,
+    Iface(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StaticRoute {
+    pub net: Prefix,
+    pub dest: StaticDest,
+    /// Optional per-route filter-style block `{ bgp_med = 10; }`
+    pub attrs: Option<std::sync::Arc<Vec<crate::filter::Stmt>>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PipeConf {
+    pub peer_table: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ProtoKind {
+    Device { scan_time: u32 },
+    Direct { interfaces: Vec<String> },
+    Kernel { persist: bool, learn: bool, scan_time: u32, kernel_table: Option<u32> },
+    Static { routes: Vec<StaticRoute>, check_link: bool, igp_table: Option<String> },
+    Bgp(Box<BgpConf>),
+    Pipe(PipeConf),
+}
+
+impl ProtoKind {
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            ProtoKind::Device { .. } => "Device",
+            ProtoKind::Direct { .. } => "Direct",
+            ProtoKind::Kernel { .. } => "Kernel",
+            ProtoKind::Static { .. } => "Static",
+            ProtoKind::Bgp(_) => "BGP",
+            ProtoKind::Pipe(_) => "Pipe",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProtoConf {
+    pub name: String,
+    pub kind: ProtoKind,
+    pub disabled: bool,
+    pub description: Option<String>,
+    pub debug: bool,
+    pub router_id: Option<u32>,
+    pub vrf: Option<String>,
+    pub channels: Vec<ChannelConf>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Config {
+    pub router_id: Option<u32>,
+    pub hostname: Option<String>,
+    pub logs: Vec<LogTarget>,
+    pub tables: Vec<(String, Afi)>,
+    pub defines: HashMap<String, Value>,
+    pub funcs: Funcs,
+    pub filters: HashMap<String, Filter>,
+    pub protocols: Vec<ProtoConf>,
+    pub templates: HashMap<String, ProtoConf>,
+    pub debug_protocols: bool,
+    pub graceful_restart_wait: Option<u32>,
+    pub listen_bgp: Option<(Option<IpAddr>, u16)>,
+    pub cli_listen: Option<String>,
+}
+
+impl Config {
+    pub fn table_afi(&self, name: &str) -> Option<Afi> {
+        match name {
+            "master4" => Some(Afi::Ipv4),
+            "master6" => Some(Afi::Ipv6),
+            _ => self.tables.iter().find(|t| t.0 == name).map(|t| t.1),
+        }
+    }
+}

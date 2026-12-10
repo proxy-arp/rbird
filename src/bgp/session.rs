@@ -1,0 +1,169 @@
+//! A single BGP session over an established TCP connection.
+
+use super::End;
+use super::listen::Incoming;
+use super::open::{build_open, negotiate};
+use crate::conf::BgpConf;
+use crate::msg::*;
+use crate::proto::channel::Channel;
+use crate::proto::ProtoEnv;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::net::tcp::OwnedWriteHalf;
+use tokio::sync::mpsc;
+
+/// Graceful restart state kept across sessions.
+#[derive(Default)]
+pub struct GrState {
+    pub deadline: Option<Instant>,
+}
+
+impl GrState {
+    pub fn active(&self) -> bool {
+        self.deadline.is_some()
+    }
+    pub async fn timer(&self) {
+        match self.deadline {
+            Some(d) => tokio::time::sleep_until(d.into()).await,
+            None => std::future::pending().await,
+        }
+    }
+}
+
+pub(super) enum Rx {
+    Frame(Vec<u8>),
+    Err(ProtoError),
+    Closed(String),
+}
+
+async fn reader(mut r: tokio::net::tcp::OwnedReadHalf, tx: mpsc::UnboundedSender<Rx>) {
+    let mut buf = Vec::with_capacity(8192);
+    let mut tmp = vec![0u8; 65536];
+    loop {
+        loop {
+            match check_header(&buf, MAX_EXT_LEN) {
+                Ok(Some(len)) => {
+                    let f: Vec<u8> = buf.drain(..len).collect();
+                    if tx.send(Rx::Frame(f)).is_err() {
+                        return;
+                    }
+                }
+                Ok(None) => break,
+                Err(e) => {
+                    let _ = tx.send(Rx::Err(e));
+                    return;
+                }
+            }
+        }
+        match r.read(&mut tmp).await {
+            Ok(0) => {
+                let _ = tx.send(Rx::Closed("Connection closed".into()));
+                return;
+            }
+            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+            Err(e) => {
+                let _ = tx.send(Rx::Closed(format!("Connection lost: {e}")));
+                return;
+            }
+        }
+    }
+}
+
+pub(super) struct S<'a> {
+    pub w: OwnedWriteHalf,
+    pub ctx: Ctx,
+    pub env: &'a mut ProtoEnv,
+}
+
+impl S<'_> {
+    pub async fn send(&mut self, m: &Message) -> Result<(), String> {
+        let b = m.encode(&self.ctx);
+        self.w.write_all(&b).await.map_err(|e| format!("write: {e}"))
+    }
+    pub async fn send_raw(&mut self, msgs: Vec<Vec<u8>>) -> Result<(), String> {
+        for b in msgs {
+            self.w.write_all(&b).await.map_err(|e| format!("write: {e}"))?;
+        }
+        Ok(())
+    }
+    pub async fn notify(&mut self, e: &ProtoError) {
+        let n = Notification { code: e.code, subcode: e.subcode, data: e.data.clone() };
+        let _ = self.send(&Message::Notification(n)).await;
+        let _ = self.w.shutdown().await;
+    }
+}
+
+pub(super) fn err_end(msg: String, rcvd: bool, gr_ok: bool) -> End {
+    End::Error { msg, notif_rcvd: rcvd, gr_ok }
+}
+
+pub async fn run(
+    env: &mut ProtoEnv,
+    c: &BgpConf,
+    stream: TcpStream,
+    incoming: &mut mpsc::UnboundedReceiver<Incoming>,
+    gr: &mut GrState,
+) -> End {
+    let peer_addr = stream.peer_addr().map(|a| a.ip()).unwrap_or(std::net::Ipv4Addr::UNSPECIFIED.into());
+    let local_addr = stream.local_addr().map(|a| a.ip()).unwrap_or(std::net::Ipv4Addr::UNSPECIFIED.into());
+    let (r, w) = stream.into_split();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let rtask = tokio::spawn(reader(r, tx));
+    let router_id = env.conf.router_id.unwrap_or(env.ctx.router_id);
+    let restarting = gr.active();
+    let chans: Vec<Arc<Channel>> = if restarting {
+        env.channels.lock().unwrap().clone()
+    } else {
+        env.open_channels(100)
+    };
+    let mut s = S { w, ctx: Ctx::default(), env };
+    let ours = build_open(c, &chans, router_id, &s.env.ctx.hostname, false);
+    let end = async {
+        s.send(&Message::Open(ours.clone())).await.map_err(|e| err_end(e, false, true))?;
+        s.env.set_info("OpenSent");
+        let hold0 = Duration::from_secs(c.startup_hold_time.max(1) as u64);
+        // Wait for OPEN
+        let peer_open = loop {
+            tokio::select! {
+                m = rx.recv() => match m {
+                    Some(Rx::Frame(f)) => match Message::decode(&f, &s.ctx) {
+                        Ok(Message::Open(o)) => break o,
+                        Ok(Message::Notification(n)) => return Err(err_end(format!("Received: {}", notif_name(n.code, n.subcode)), true, false)),
+                        Ok(_) => { let e = ProtoError::new(5, 1, "unexpected message in OpenSent"); s.notify(&e).await; return Err(err_end(e.to_string(), false, false)); }
+                        Err(e) => { s.notify(&e).await; return Err(err_end(e.to_string(), false, false)); }
+                    },
+                    Some(Rx::Err(e)) => { s.notify(&e).await; return Err(err_end(e.to_string(), false, false)); }
+                    Some(Rx::Closed(m)) => return Err(err_end(m, false, true)),
+                    None => return Err(err_end("reader stopped".into(), false, true)),
+                },
+                _ = tokio::time::sleep(hold0) => { let e = ProtoError::new(4, 0, "hold timer expired"); s.notify(&e).await; return Err(err_end(e.to_string(), false, false)); }
+                cmd = crate::proto::next_cmd(&mut s.env.cmd) => { s.notify(&ProtoError::new(6, 2, "")).await; return Err(End::Cmd(cmd)); }
+            }
+        };
+        let n = match negotiate(c, &ours, &peer_open, &chans) {
+            Ok(n) => n,
+            Err(e) => {
+                s.notify(&e).await;
+                return Err(err_end(e.to_string(), false, false));
+            }
+        };
+        s.ctx = n.ctx();
+        s.send(&Message::Keepalive).await.map_err(|e| err_end(e, false, true))?;
+        s.env.set_info("OpenConfirm");
+        Ok(n)
+    }
+    .await;
+    let n = match end {
+        Ok(n) => n,
+        Err(e) => {
+            rtask.abort();
+            return e;
+        }
+    };
+    let addrs = (peer_addr, local_addr, router_id);
+    let r = super::session2::established(&mut s, c, n, &chans, &mut rx, incoming, gr, addrs).await;
+    rtask.abort();
+    r
+}
