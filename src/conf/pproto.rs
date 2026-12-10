@@ -16,9 +16,11 @@ impl Parser {
             }
             _ => None,
         };
-        // `protocol rip ng [name]`
+        // `protocol rip ng [name]`, `protocol ospf v2|v3 [name]`
         let rip_ng = typ == "rip" && name.as_deref() == Some("ng");
-        let name = if rip_ng {
+        let ospf_ver = typ == "ospf" && matches!(name.as_deref(), Some("v2" | "v3"));
+        let ospf_v3 = ospf_ver && name.as_deref() == Some("v3");
+        let name = if rip_ng || ospf_ver {
             match self.peek().clone() {
                 Tok::Ident(n) if n != "from" => {
                     self.next();
@@ -48,7 +50,8 @@ impl Parser {
             "rip" => ProtoKind::Rip(Box::new(RipConf { ng: rip_ng, ..Default::default() })),
             "radv" => ProtoKind::Radv(Box::default()),
             "babel" => ProtoKind::Babel(Box::default()),
-            "ospf" | "perf" | "l3vpn" | "aggregator" => {
+            "ospf" => ProtoKind::Ospf(Box::new(OspfConf { v3: ospf_v3, ..Default::default() })),
+            "perf" | "l3vpn" | "aggregator" => {
                 log::warn!("protocol {typ} is not supported, ignored");
                 return self.skip_block();
             }
@@ -166,6 +169,12 @@ impl Parser {
             _ => {}
         }
         match &mut pc.kind {
+            ProtoKind::Ospf(o) => {
+                let mut o2 = (**o).clone();
+                let res = self.ospf_option(&mut o2);
+                **o = o2;
+                res
+            }
             ProtoKind::Babel(b) => {
                 let mut b2 = (**b).clone();
                 let res = self.babel_option(&mut b2);

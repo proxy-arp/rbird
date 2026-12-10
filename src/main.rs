@@ -5,6 +5,7 @@ mod auth;
 mod babel;
 mod bfd;
 mod mrt;
+mod ospf;
 mod gr;
 mod radv;
 mod rip;

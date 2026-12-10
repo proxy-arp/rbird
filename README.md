@@ -65,6 +65,10 @@ For scripted setups, set `RBIRD_WEB_PASSWORD` (plus optionally `RBIRD_WEB_USER` 
   BGP messages and FSM transitions of every BGP session; per-protocol `mrtdump all|off|{ ... };` overrides it.
 - **RIP** (RFC 2453 RIPv2, RFC 2080 RIPng): `protocol rip [ng] { interface "eth*" { metric 2; update time 30; authentication cryptographic; password "k"; }; }`
   with plaintext and keyed MD5 auth, split horizon / poison reverse, triggered updates, `rip_metric` / `rip_tag`. Interop-tested against BIRD 2.
+- **OSPFv2** (RFC 2328): `protocol ospf v2 { ipv4 { export all; }; area 0 { interface "eth*" { type broadcast; cost 10; hello 10; authentication cryptographic; password "k" { algorithm hmac sha256; }; }; stubnet 192.0.2.0/24; }; }`
+  with broadcast (DR/BDR election), point-to-point and point-to-multipoint links, multiple areas with ABR summaries, stub areas,
+  plaintext / keyed MD5 / HMAC-SHA (RFC 5709) authentication, type 1/2 externals with `ospf_metric1` / `ospf_metric2` / `ospf_tag`, ECMP,
+  `show ospf [neighbors|interface|lsadb]`. Interop-tested against BIRD 2. OSPFv3, NSSA translation and virtual links are not implemented yet.
 - **Babel** (RFC 8966, RFC 9229 v4-via-v6): `protocol babel { ipv4 { export all; }; ipv6 { export all; }; interface "eth*" { type wired; hello interval 4 s; }; interface "wlan*" { type wireless; }; }`.
   2-out-of-3 (wired) and ETX (wireless) link costs, feasibility distances, seqno requests on starvation and forwarding,
   prefix compression, mandatory sub-TLV handling, `babel_metric`. Interop-tested against BIRD 2. MAC authentication (RFC 8967) is not implemented yet.
@@ -79,7 +83,7 @@ For scripted setups, set `RBIRD_WEB_PASSWORD` (plus optionally `RBIRD_WEB_USER` 
 - **Device / Direct** (Linux netlink): interface tracking; connected networks for interfaces matching `interface "eth*", "-lo"`.
 - **Tables**: master4/master6 + extra tables, BIRD best-path selection.
 - **Protocols**: bgp, static (via / ECMP / recursive / blackhole / unreachable / prohibit + attributes), pipe, kernel,
-  device, direct, rpki, bfd, mrt, rip, babel, radv.
+  device, direct, rpki, bfd, mrt, rip, babel, radv, ospf.
 - **Filters**: the BIRD filter language: `filter`, `function` (params, return, recursion), `define`, if/else, case, for,
   sets, path masks, standard / extended / large communities, methods, `defined()`, `unset()`, `print`.
 - **CLI** (BIRD reply framing and codes): `show status | protocols [all] | route [all|for|table|protocol|where|filter|export|
@@ -92,10 +96,10 @@ For scripted setups, set `RBIRD_WEB_PASSWORD` (plus optionally `RBIRD_WEB_USER` 
 - `test/linux/run.sh` (root, Linux, also runs in CI) covers a BGP session with MD5 + GTSM, direct routes from a dummy
   interface, kernel install/withdraw in table 100, and cleanup on SIGTERM.
 - `test/rtr_server.py` is a minimal RTR cache. `test/rpki_a.conf` + `test/rpki_b.conf` exercise route origin validation end to end.
-- `test/igp/rip.sh` and `test/igp/babel.sh` (RIP and Babel against BIRD 2) and `test/igp/radv.sh` (RAdv against the Linux host stack and `rdisc6`) run in network namespaces in CI.
+- `test/igp/rip.sh`, `test/igp/babel.sh` and `test/igp/ospf.sh` (RIP, Babel and OSPF against BIRD 2) and `test/igp/radv.sh` (RAdv against the Linux host stack and `rdisc6`) run in network namespaces in CI.
 - Localhost pairs: `test/a.conf` + `test/b.conf` (BGP), `test/dyn.conf` + `test/p2.conf`/`p3.conf` (dynamic BGP).
 
 ## Not implemented yet
 
-OSPF, Babel MAC authentication, Flowspec, L3VPN/MPLS, RPKI over SSH.
+OSPFv3 and OSPF NSSA/virtual links, Babel MAC authentication, Flowspec, L3VPN/MPLS, RPKI over SSH.
  These protocol blocks are currently skipped with a warning. See `ROADMAP.md`.

@@ -27,5 +27,6 @@ jobs:
       - run: sudo bash test/igp/rip.sh
       - run: sudo bash test/igp/radv.sh
       - run: sudo bash test/igp/babel.sh
+      - run: sudo bash test/igp/ospf.sh
       - if: always()
         run: sudo tail -n 60 /tmp/rbird-it/*.log /tmp/rbird-igp/*.log || true

@@ -103,6 +103,31 @@ pub(super) fn err_end(msg: String, rcvd: bool, gr_ok: bool) -> End {
     End::Error { msg, notif_rcvd: rcvd, gr_ok }
 }
 
+/// BGP Identifier from the OPEN waiting on `sock`, without consuming it (None if none arrives in 3 s).
+async fn peek_open_id(sock: &TcpStream) -> Option<u32> {
+    let mut b = [0u8; 29];
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let n = tokio::time::timeout_at(deadline, sock.peek(&mut b)).await.ok()?.ok()?;
+        if n == 0 {
+            return None;
+        }
+        if n >= 29 {
+            return (b[18] == 1).then(|| u32::from_be_bytes([b[24], b[25], b[26], b[27]]));
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Close a losing colliding connection with Cease / Connection Collision Resolution.
+fn reject_collision(mut sock: TcpStream) {
+    let b = Message::Notification(Notification { code: 6, subcode: 7, data: vec![] }).encode(&Ctx::default());
+    tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt;
+        let _ = sock.write_all(&b).await;
+    });
+}
+
 pub async fn run(
     env: &mut ProtoEnv,
     c: &BgpConf,
@@ -154,6 +179,19 @@ pub async fn run(
                     Some(Rx::Closed(m)) => return Err(err_end(m, false, true)),
                     None => return Err(err_end("reader stopped".into(), false, true)),
                 },
+                Some((sock, from)) = incoming.recv() => {
+                    // RFC 4271 6.8: the connection of the router with the higher BGP Identifier wins
+                    match peek_open_id(&sock).await {
+                        Some(remote) if router_id < remote => {
+                            s.notify(&ProtoError::new(6, 7, "")).await;
+                            return Err(End::Takeover(sock));
+                        }
+                        _ => {
+                            log::debug!("{}: rejecting colliding connection from {from}", s.env.conf.name);
+                            reject_collision(sock);
+                        }
+                    }
+                }
                 _ = tokio::time::sleep(hold0) => { let e = ProtoError::new(4, 0, "hold timer expired"); s.notify(&e).await; return Err(err_end(e.to_string(), false, false)); }
                 cmd = crate::proto::next_cmd(&mut s.env.cmd) => { s.notify(&ProtoError::new(6, 2, "")).await; return Err(End::Cmd(cmd)); }
             }

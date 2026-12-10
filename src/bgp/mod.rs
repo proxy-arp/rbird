@@ -16,12 +16,15 @@ use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
 
 /// Why a session ended.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum End {
     /// Administrative command (stop/restart/...)
     Cmd(Cmd),
     /// Error (we sent or received a NOTIFICATION, or TCP failure)
     Error { msg: String, notif_rcvd: bool, gr_ok: bool },
+    /// Connection collision in OpenSent won by the peer's connection (RFC 4271 6.8):
+    /// continue the session on this incoming stream.
+    Takeover(tokio::net::TcpStream),
 }
 
 pub fn conf_of(env: &ProtoEnv) -> BgpConf {
@@ -159,8 +162,18 @@ pub async fn run(mut env: ProtoEnv) {
                 None
             }
         };
-        let Some(stream) = stream else { continue };
-        let end = session::run(&mut env, &c, stream, &mut incoming, &mut gr).await;
+        let Some(mut stream) = stream else { continue };
+        let end = loop {
+            match session::run(&mut env, &c, stream, &mut incoming, &mut gr).await {
+                End::Takeover(s) => {
+                    log::info!("{}: connection collision, continuing on the incoming connection", env.conf.name);
+                    let _ = s.set_nodelay(true);
+                    ttl_opts(crate::os::raw(&s), s.peer_addr().map(|a| a.is_ipv6()).unwrap_or(false), &c);
+                    stream = s;
+                }
+                e => break e,
+            }
+        };
         if dynamic {
             // Dynamic instances live only as long as their session
             if let End::Error { msg, .. } = &end {
@@ -173,6 +186,7 @@ pub async fn run(mut env: ProtoEnv) {
                 enabled = false;
             }
             End::Cmd(Cmd::Shutdown) => break,
+            End::Takeover(_) => unreachable!("handled above"),
             End::Cmd(_) => {
                 env.close_channels();
                 gr = session::GrState::default();

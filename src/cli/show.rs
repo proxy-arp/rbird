@@ -150,6 +150,43 @@ fn igp_metric_of(r: &Route) -> Option<u32> {
     }
 }
 
+/// Source name as BIRD prints it in `Type:` (`OSPF-E2`, not `OSPF_EXT2`).
+fn type_name(s: crate::rib::Source) -> &'static str {
+    use crate::rib::Source::*;
+    match s {
+        OspfIa => "OSPF-IA",
+        OspfExt1 => "OSPF-E1",
+        OspfExt2 => "OSPF-E2",
+        _ => s.name().trim_start_matches("RTS_"),
+    }
+}
+
+/// BIRD's OSPF route info: `I (150/20) [rid]`, `E2 (150/10/777) [2a] [rid]`.
+fn ospf_info(r: &Route) -> Option<String> {
+    use crate::attrs::igp::*;
+    use crate::rib::Source::*;
+    let t = match r.source {
+        Ospf => "I",
+        OspfIa => "IA",
+        OspfExt1 => "E1",
+        OspfExt2 => "E2",
+        _ => return None,
+    };
+    let a = &r.attrs;
+    let mut s = format!("{t} ({}/{}", r.preference, a.igp_get(OSPF_METRIC1).unwrap_or(0));
+    if r.source == OspfExt2 {
+        s += &format!("/{}", a.igp_get(OSPF_METRIC2).unwrap_or(0));
+    }
+    s.push(')');
+    if let Some(tag) = a.igp_get(OSPF_TAG).filter(|t| *t != 0 && r.source == OspfExt2) {
+        s += &format!(" [{tag:x}]");
+    }
+    if let Some(id) = a.igp_get(OSPF_ROUTER_ID).filter(|i| *i != 0) {
+        s += &format!(" [{}]", fmt_quad(id));
+    }
+    Some(s)
+}
+
 pub fn fmt_route(r: &Route, best: bool, all: bool, out: &mut Vec<String>, first: bool) {
     let net = if first { r.net.to_string() } else { String::new() };
     let mut extra = String::new();
@@ -163,16 +200,17 @@ pub fn fmt_route(r: &Route, best: bool, all: bool, out: &mut Vec<String>, first:
         extra = if p.is_empty() { format!(" [{o}]") } else { format!(" [AS{}{o}]", r.attrs.as_path.last().map(|x| x.to_string()).unwrap_or(p)) };
     }
     out.push(format!(
-        "{:<20} {} [{} {}{}] {}({}){}",
+        "{:<20} {} [{} {}{}] {}{}{}",
         net,
         dest_str(r),
         r.proto_name,
         fmt_since(r.since),
         r.from.filter(|f| Some(*f) != r.gw).map(|f| format!(" from {f}")).unwrap_or_default(),
         if best { "* " } else { "" },
-        match igp_metric_of(r) {
-            Some(m) => format!("{}/{m}", r.preference),
-            None => r.preference.to_string(),
+        match (ospf_info(r), igp_metric_of(r)) {
+            (Some(o), _) => o,
+            (None, Some(m)) => format!("({}/{m})", r.preference),
+            (None, None) => format!("({})", r.preference),
         },
         extra
     ));
@@ -187,7 +225,7 @@ pub fn fmt_route(r: &Route, best: bool, all: bool, out: &mut Vec<String>, first:
     if !all {
         return;
     }
-    out.push(format!("\tType: {} univ", r.source.name().trim_start_matches("RTS_")));
+    out.push(format!("\tType: {} univ", type_name(r.source)));
     if let Some(m) = r.igp_metric {
         out.push(format!("\tigp_metric: {m}"));
     }
@@ -540,4 +578,40 @@ pub fn mrt_dump(d: &Daemon, line: &str, args: &[String]) -> Reply {
         Ok(lines) => Reply::with(0, lines),
         Err(e) => Reply::err(8002, e),
     }
+}
+
+/// `show ospf [neighbors|interface|lsadb] [NAME]`
+pub fn ospf(args: &[String]) -> Reply {
+    let (what, name) = match args.first().map(|s| s.as_str()) {
+        Some(w @ ("neighbors" | "interface" | "lsadb")) => (w, args.get(1)),
+        Some(w) if !w.is_empty() => ("summary", args.first()),
+        _ => ("summary", None),
+    };
+    let names = crate::ospf::show::names();
+    let name = match name {
+        Some(n) => n.trim_matches('"').to_string(),
+        None if names.len() == 1 => names[0].clone(),
+        None if names.is_empty() => return Reply::err(8005, "No OSPF protocol is up"),
+        None => return Reply::err(8005, "There are multiple OSPF protocols running"),
+    };
+    let Some(s) = crate::ospf::show::get(&name) else { return Reply::err(8005, format!("{name}: OSPF protocol is not up")) };
+    let mut r = Reply::with(0, vec![]);
+    match what {
+        "neighbors" => {
+            r.push(1013, format!("{name}:"));
+            r.push(1013, format!("{:<12}\t{:>3}\t{:<15}\t{:<5}\t{:<10} {:<12}", "Router ID", "Pri", "     State", "DTime", "Interface", "Router IP"));
+            s.neighbors.into_iter().for_each(|l| r.push(1013, l));
+        }
+        "interface" => {
+            r.push(1015, format!("{name}:"));
+            s.interfaces.into_iter().for_each(|l| r.push(1015, l));
+        }
+        "lsadb" => s.lsadb.into_iter().for_each(|l| r.push(1015, l)),
+        _ => {
+            r.push(1014, format!("{name}:"));
+            r.push(1014, format!("Neighbors: {}", s.neighbors.len()));
+            r.push(1014, format!("LSAs: {}", s.lsadb.iter().filter(|l| l.starts_with(" 0")).count()));
+        }
+    }
+    r
 }

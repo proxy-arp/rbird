@@ -313,6 +313,7 @@ pub enum ProtoKind {
     Rip(Box<RipConf>),
     Radv(Box<RadvConf>),
     Babel(Box<BabelConf>),
+    Ospf(Box<OspfConf>),
 }
 
 /// `protocol rip [ng]`
@@ -366,6 +367,91 @@ impl Default for RipIfConf {
             port: None,
             auth: Default::default(),
         }
+    }
+}
+
+/// `protocol ospf [v2|v3]`
+#[derive(Clone, Debug, PartialEq)]
+pub struct OspfConf {
+    pub v3: bool,
+    pub rfc1583: bool,
+    pub ecmp: usize,
+    pub stub_router: bool,
+    pub merge_external: bool,
+    pub areas: Vec<OspfAreaConf>,
+}
+
+impl Default for OspfConf {
+    fn default() -> Self {
+        OspfConf { v3: false, rfc1583: false, ecmp: 16, stub_router: false, merge_external: false, areas: vec![] }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct OspfAreaConf {
+    pub id: u32,
+    pub stub: bool,
+    pub nssa: bool,
+    /// propagate summary LSAs into a stub/NSSA area
+    pub summary: bool,
+    pub default_cost: Option<u32>,
+    /// area ranges for summarization: (prefix, hidden)
+    pub networks: Vec<(crate::net::Prefix, bool)>,
+    /// extra stub networks: (prefix, hidden, cost)
+    pub stubnets: Vec<(crate::net::Prefix, bool, Option<u32>)>,
+    pub ifaces: Vec<OspfIfConf>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct OspfIfConf {
+    pub patterns: Vec<String>,
+    pub cost: u16,
+    pub stub: bool,
+    pub hello: u16,
+    pub dead: Option<u32>,
+    pub dead_count: u32,
+    pub wait: Option<u32>,
+    pub retransmit: u32,
+    pub transmit_delay: u16,
+    pub priority: u8,
+    pub typ: Option<crate::ospf::iface::IfType>,
+    pub check_link: bool,
+    pub bfd: bool,
+    pub auth: crate::ospf::packet::Auth,
+    /// passwords as written; resolved into `auth` at the end of the interface block
+    pub passwords: Vec<(u8, Vec<u8>, crate::ospf::packet::CryptoAlg)>,
+    pub ttl_security: bool,
+}
+
+impl Default for OspfIfConf {
+    fn default() -> Self {
+        OspfIfConf {
+            patterns: vec![],
+            cost: 10,
+            stub: false,
+            hello: 10,
+            dead: None,
+            dead_count: 4,
+            wait: None,
+            retransmit: 5,
+            transmit_delay: 1,
+            priority: 1,
+            typ: None,
+            check_link: true,
+            bfd: false,
+            auth: Default::default(),
+            passwords: vec![],
+            ttl_security: false,
+        }
+    }
+}
+
+impl OspfIfConf {
+    pub fn dead_interval(&self) -> u32 {
+        self.dead.unwrap_or(self.dead_count * self.hello as u32)
+    }
+    pub fn wait_time(&self) -> u32 {
+        self.wait.unwrap_or(self.dead_interval())
     }
 }
 
@@ -596,6 +682,7 @@ impl ProtoKind {
             ProtoKind::Rip(_) => "RIP",
             ProtoKind::Radv(_) => "RAdv",
             ProtoKind::Babel(_) => "Babel",
+            ProtoKind::Ospf(_) => "OSPF",
         }
     }
 }
