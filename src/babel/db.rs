@@ -124,12 +124,15 @@ impl Db {
         out
     }
 
-    pub fn set_local(&mut self, p: Prefix, metric: Option<u16>) {
+    /// Set the locally exported metric of `p`; returns the previous one.
+    pub fn set_local(&mut self, p: Prefix, metric: Option<u16>) -> Option<u16> {
         let e = self.entries.entry(p).or_default();
-        if e.local != metric {
+        let prev = e.local;
+        if prev != metric {
             e.local = metric;
             e.changed = true;
         }
+        prev
     }
 
     /// Select the best route of `p` (smallest metric among feasible ones); updates `adv`.

@@ -112,12 +112,15 @@ impl Db {
     }
 
     /// Set / clear the locally exported route for `net`.
-    pub fn set_local(&mut self, net: Prefix, v: Option<(u8, u16)>) {
+    /// Set the locally exported route of `net`; returns whether one was set before.
+    pub fn set_local(&mut self, net: Prefix, v: Option<(u8, u16)>) -> bool {
+        let was = self.nets.get(&net).is_some_and(|e| e.local.is_some());
         if v.is_none() && !self.nets.contains_key(&net) {
-            return;
+            return was;
         }
         self.touch(&net, |e| e.local = v);
         self.prune(&net);
+        was
     }
 
     fn prune(&mut self, net: &Prefix) {

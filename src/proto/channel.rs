@@ -214,3 +214,23 @@ impl Channel {
         limit_hit(self.conf.export_limit, exported, &mut w[2])
     }
 }
+
+/// Export accounting for protocols that keep their own set of exported routes
+/// (IGPs), given the previous and new exported state of one network.
+pub fn count_export(ch: &Channel, was: bool, now: bool) {
+    let s = &ch.stats;
+    match (was, now) {
+        (false, true) => {
+            s.export_updates.fetch_add(1, Relaxed);
+            s.exported.fetch_add(1, Relaxed);
+        }
+        (true, true) => {
+            s.export_updates.fetch_add(1, Relaxed);
+        }
+        (true, false) => {
+            s.export_withdraws.fetch_add(1, Relaxed);
+            s.exported.fetch_sub(1, Relaxed);
+        }
+        (false, false) => {}
+    }
+}

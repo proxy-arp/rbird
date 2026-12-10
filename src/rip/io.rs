@@ -117,7 +117,10 @@ impl Engine {
             return;
         }
         let v = self.ch.export_net(net, false).first().and_then(|r| super::local_of(r, self.conf.infinity));
-        self.db.set_local(*net, v);
+        let was = self.db.set_local(*net, v);
+        if was || v.is_some() {
+            crate::proto::channel::count_export(&self.ch, was, v.is_some());
+        }
     }
 
     async fn scan_ifaces(&mut self, env: &ProtoEnv) {

@@ -48,11 +48,12 @@ impl Engine {
                 (None, None) => (true, DEFAULT_E2, tag),
             }
         });
-        let changed = match v {
-            Some(x) => self.exports.insert(key, x) != Some(x),
-            None => self.exports.remove(&key).is_some(),
+        let prev = match v {
+            Some(x) => self.exports.insert(key, x),
+            None => self.exports.remove(&key),
         };
-        if changed {
+        if prev != v {
+            crate::proto::channel::count_export(&self.ch, prev.is_some(), v.is_some());
             self.schedule_orig();
         }
     }

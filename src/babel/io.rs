@@ -103,7 +103,10 @@ impl Engine {
         }
         let Some(c) = self.ch.of(net) else { return };
         let m = c.export_net(net, false).first().map(local_metric);
-        self.db.set_local(*net, m);
+        let prev = self.db.set_local(*net, m);
+        if prev != m {
+            crate::proto::channel::count_export(c, prev.is_some(), m.is_some());
+        }
         self.reselect(env, net);
     }
 
