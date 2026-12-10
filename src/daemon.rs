@@ -49,6 +49,7 @@ pub fn load(path: &str) -> Result<Config, String> {
 
 impl Daemon {
     pub fn new(cfg: Config, path: &str) -> Daemon {
+        crate::mrt::bgp4mp::configure(cfg.mrtdump_file.as_deref(), cfg.mrtdump);
         let mut tables = HashMap::new();
         for n in ["master4", "master6"] {
             tables.insert(n.to_string(), Table::new(n));
@@ -166,6 +167,7 @@ impl Daemon {
             tables.entry(n.clone()).or_insert_with(|| Table::new(n));
         }
         let funcs_changed = new.funcs != self.cfg.funcs;
+        crate::mrt::bgp4mp::configure(new.mrtdump_file.as_deref(), new.mrtdump);
         for (n, _) in &new.roa_tables {
             crate::rpki::ensure(n);
         }

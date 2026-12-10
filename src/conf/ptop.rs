@@ -84,7 +84,15 @@ impl Parser {
             "function" => self.function_def(),
             "protocol" => self.protocol(false),
             "template" => self.protocol(true),
-            "timeformat" | "mrtdump" | "attribute" | "include" | "watchdog" | "vpn4"
+            "mrtdump" => {
+                if self.eat_kw("protocols") {
+                    self.cfg.mrtdump = self.mrt_flags()?;
+                } else {
+                    self.cfg.mrtdump_file = Some(self.string()?);
+                }
+                self.end()
+            }
+            "timeformat" | "attribute" | "include" | "watchdog" | "vpn4"
             | "vpn6" | "flow4" | "flow6" | "mpls" => {
                 log::warn!("config: '{kw}' ignored");
                 self.skip_stmt()

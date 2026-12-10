@@ -1,5 +1,6 @@
 //! MRT routing information export (RFC 6396 TABLE_DUMP_V2, RFC 8050 ADD-PATH).
 
+pub mod bgp4mp;
 pub mod proto;
 
 use crate::attrs::{FLAG_OPTIONAL, MP_REACH};

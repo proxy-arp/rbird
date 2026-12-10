@@ -17,4 +17,5 @@ $PY test/mrt_check.py target/mrt-master4.mrt 203.0.113.0/24 198.51.100.0/24 || f
 $PY test/mrt_check.py target/mrt-master6.mrt 2001:db8:a::/48 || fail "periodic master6 dump"
 $R birdc -s 127.0.0.1:3392 mrt dump table master4 to "\"$D/cli.mrt\"" where "net ~ 203.0.113.0/24"
 $PY test/mrt_check.py $D/cli.mrt 203.0.113.0/24 || fail "mrt dump CLI"
+$PY test/bgp4mp_check.py target/mrt-bgp4mp.mrt || fail "mrtdump BGP4MP"
 echo "ALL MRT TESTS PASSED"

@@ -7,6 +7,7 @@ use crate::conf::BgpConf;
 use crate::msg::*;
 use crate::proto::channel::Channel;
 use crate::proto::ProtoEnv;
+use crate::mrt::bgp4mp::{self as mrt, Tap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -38,7 +39,7 @@ pub(super) enum Rx {
     Closed(String),
 }
 
-async fn reader(mut r: tokio::net::tcp::OwnedReadHalf, tx: mpsc::UnboundedSender<Rx>) {
+async fn reader(mut r: tokio::net::tcp::OwnedReadHalf, tx: mpsc::UnboundedSender<Rx>, tap: Option<Arc<Tap>>) {
     let mut buf = Vec::with_capacity(8192);
     let mut tmp = vec![0u8; 65536];
     loop {
@@ -46,6 +47,9 @@ async fn reader(mut r: tokio::net::tcp::OwnedReadHalf, tx: mpsc::UnboundedSender
             match check_header(&buf, MAX_EXT_LEN) {
                 Ok(Some(len)) => {
                     let f: Vec<u8> = buf.drain(..len).collect();
+                    if let Some(t) = &tap {
+                        t.message(&f);
+                    }
                     if tx.send(Rx::Frame(f)).is_err() {
                         return;
                     }
@@ -110,7 +114,18 @@ pub async fn run(
     let local_addr = stream.local_addr().map(|a| a.ip()).unwrap_or(std::net::Ipv4Addr::UNSPECIFIED.into());
     let (r, w) = stream.into_split();
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let rtask = tokio::spawn(reader(r, tx));
+    let peer_as0 = match c.neighbor_as {
+        Some(crate::conf::NeighborAs::Asn(a)) => a,
+        Some(crate::conf::NeighborAs::Internal) => c.local_as,
+        _ => 0,
+    };
+    let tap = mrt::tap(c.mrtdump, c.local_as, peer_as0, peer_addr, local_addr, if c.passive { mrt::ACTIVE } else { mrt::CONNECT });
+    let st = |s: u16| {
+        if let Some(t) = &tap {
+            t.state(s);
+        }
+    };
+    let rtask = tokio::spawn(reader(r, tx, tap.clone()));
     let router_id = env.conf.router_id.unwrap_or(env.ctx.router_id);
     let restarting = gr.active();
     let chans: Vec<Arc<Channel>> = if restarting {
@@ -123,6 +138,7 @@ pub async fn run(
     let end = async {
         s.send(&Message::Open(ours.clone())).await.map_err(|e| err_end(e, false, true))?;
         s.env.set_info("OpenSent");
+        st(mrt::OPENSENT);
         let hold0 = Duration::from_secs(c.startup_hold_time.max(1) as u64);
         // Wait for OPEN
         let peer_open = loop {
@@ -150,8 +166,12 @@ pub async fn run(
             }
         };
         s.ctx = n.ctx();
+        if let Some(t) = &tap {
+            t.negotiated(n.peer_as, n.addpath_rx.iter().chain(&n.addpath_tx).any(|x| *x));
+        }
         s.send(&Message::Keepalive).await.map_err(|e| err_end(e, false, true))?;
         s.env.set_info("OpenConfirm");
+        st(mrt::OPENCONFIRM);
         Ok(n)
     }
     .await;
@@ -159,11 +179,13 @@ pub async fn run(
         Ok(n) => n,
         Err(e) => {
             rtask.abort();
+            st(mrt::IDLE);
             return e;
         }
     };
     let addrs = (peer_addr, local_addr, router_id);
-    let r = super::session2::established(&mut s, c, n, &chans, &mut rx, incoming, gr, addrs).await;
+    let r = super::session2::established(&mut s, c, n, &chans, &mut rx, incoming, gr, addrs, tap.clone()).await;
     rtask.abort();
+    st(mrt::IDLE);
     r
 }

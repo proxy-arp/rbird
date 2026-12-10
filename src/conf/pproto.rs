@@ -112,6 +112,14 @@ impl Parser {
                 pc.router_id = Some(self.quad()?);
                 return self.end();
             }
+            "mrtdump" => {
+                self.next();
+                let f = self.mrt_flags()?;
+                if let ProtoKind::Bgp(b) = &mut pc.kind {
+                    b.mrtdump = Some(f);
+                }
+                return self.end();
+            }
             "vrf" => {
                 self.next();
                 pc.vrf = Some(if self.eat_kw("default") { "default".into() } else { self.string()? });
@@ -422,6 +430,32 @@ impl Parser {
         }
         self.eat_p(";");
         Ok(())
+    }
+
+    /// `all` | `off` | `{ states, messages }` (BIRD also accepts bare `states`/`messages`)
+    pub fn mrt_flags(&mut self) -> PResult<crate::mrt::bgp4mp::Flags> {
+        let mut f = crate::mrt::bgp4mp::Flags::default();
+        if self.eat_kw("all") || self.eat_kw("on") {
+            return Ok(crate::mrt::bgp4mp::Flags { states: true, messages: true });
+        }
+        if self.eat_kw("off") {
+            return Ok(f);
+        }
+        let braced = self.eat_p("{");
+        loop {
+            match self.ident()?.as_str() {
+                "states" => f.states = true,
+                "messages" => f.messages = true,
+                k => return self.err(format!("unknown mrtdump class '{k}'")),
+            }
+            if !self.eat_p(",") {
+                break;
+            }
+        }
+        if braced {
+            self.expect_p("}")?;
+        }
+        Ok(f)
     }
 
     fn mrt_option(&mut self, m: &mut MrtConf) -> PResult<()> {

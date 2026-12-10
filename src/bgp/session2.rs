@@ -70,6 +70,7 @@ pub(super) async fn established(
     incoming: &mut mpsc::UnboundedReceiver<Incoming>,
     gr: &mut GrState,
     (peer, local, router_id): (IpAddr, IpAddr, u32),
+    tap: Option<Arc<crate::mrt::bgp4mp::Tap>>,
 ) -> End {
     let hold = Duration::from_secs(n.hold as u64);
     let ka = Duration::from_secs(n.keepalive.max(1) as u64);
@@ -133,6 +134,9 @@ pub(super) async fn established(
         if confirmed && !synced {
             synced = true;
             s.env.set_state(State::Up, "Established");
+            if let Some(t) = &tap {
+                t.state(crate::mrt::bgp4mp::ESTABLISHED);
+            }
             s.env.status.lock().unwrap().details = details(c, &n, peer, local);
             for ch in &active {
                 let (msgs, h) = ex.full(&mut adj, ch);

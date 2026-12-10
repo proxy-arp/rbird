@@ -135,6 +135,8 @@ pub enum GrMode {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BgpConf {
+    /// Per-protocol `mrtdump` setting (overrides `mrtdump protocols`)
+    pub mrtdump: Option<crate::mrt::bgp4mp::Flags>,
     pub local_ip: Option<IpAddr>,
     pub local_as: u32,
     pub local_port: u16,
@@ -206,6 +208,7 @@ pub struct BgpConf {
 impl Default for BgpConf {
     fn default() -> Self {
         BgpConf {
+            mrtdump: None,
             local_ip: None,
             local_as: 0,
             local_port: 179,
@@ -409,6 +412,10 @@ pub struct Config {
     pub graceful_restart_wait: Option<u32>,
     pub listen_bgp: Option<(Option<IpAddr>, u16)>,
     pub cli_listen: Option<String>,
+    /// `mrtdump "FILE";`
+    pub mrtdump_file: Option<String>,
+    /// `mrtdump protocols ...;`
+    pub mrtdump: crate::mrt::bgp4mp::Flags,
 }
 
 impl Config {

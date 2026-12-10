@@ -57,6 +57,8 @@ For scripted setups, set `RBIRD_WEB_PASSWORD` (plus optionally `RBIRD_WEB_USER` 
 - **MRT** (RFC 6396 TABLE_DUMP_V2, RFC 8050 ADD-PATH): `protocol mrt { table "master*"; filename "/var/log/bird/%N-%F-%T.mrt"; period 300; where net.len <= 24; }`
   dumps all routes of the matching tables periodically; `mrt dump table master4 to "/tmp/rib.mrt" [filter F | where ...]`
   dumps on demand. Files open with bgpdump/bgpkit. `always add path` forces ADD-PATH records.
+- **mrtdump** (BGP4MP): `mrtdump "/var/log/bird/bgp.mrt"; mrtdump protocols { states, messages };` logs received
+  BGP messages and FSM transitions of every BGP session; per-protocol `mrtdump all|off|{ ... };` overrides it.
 - **Kernel** (Linux netlink): exports best routes to any kernel table (`kernel table N`, `metric`) as `proto bird`.
   It rescans periodically and repairs drift, can learn foreign routes (`learn`), and removes its routes on shutdown unless `persist`.
 - **Device / Direct** (Linux netlink): interface tracking; connected networks for interfaces matching `interface "eth*", "-lo"`.
@@ -79,5 +81,5 @@ For scripted setups, set `RBIRD_WEB_PASSWORD` (plus optionally `RBIRD_WEB_USER` 
 
 ## Not implemented yet
 
-OSPF, RIP, Babel, RAdv, MRT BGP4MP message logging (`mrtdump`), Flowspec, L3VPN/MPLS, RPKI over SSH, and the BGP graceful restart
+OSPF, RIP, Babel, RAdv, Flowspec, L3VPN/MPLS, RPKI over SSH, and the BGP graceful restart
 *sender* side, BFD authentication. These protocol blocks are currently skipped with a warning. See `ROADMAP.md`.
